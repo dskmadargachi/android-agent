@@ -1,0 +1,1736 @@
+package com.therajesh.agent;
+// Android Agent UI — cream / ink / orange, matching the approved preview
+// mockups (android-agent-preview-queue/order/whatsapp.png):
+// orange logo tile + title/subtitle header, status pills, white rounded
+// cards, and a fixed BOTTOM nav bar (Queue/Counter/Passport/WhatsApp/
+// Settings) with a peach selected pill. No top tabs, so labels never wrap.
+// Owner interface is English. All behaviour (queue/detail/counter/passport/
+// WhatsApp/settings/setup/PIN/printing) is unchanged from the previous UI.
+import android.app.*; import android.content.*; import android.content.res.ColorStateList;
+import android.graphics.*; import android.graphics.drawable.*; import android.graphics.pdf.PdfRenderer;
+import android.hardware.usb.*; import android.net.Uri; import android.os.*; import android.print.*;
+import android.text.InputType; import android.text.TextUtils; import android.view.*; import android.widget.*;
+import org.json.*; import java.io.*; import java.util.*;
+
+public class MainActivity extends Activity {
+  // ---- palette (from the preview mockups) ----
+  static final int CREAM = 0xFFFFF6E9, INK = 0xFF211713, MUTED = 0xFF857468,
+      ORANGE = 0xFFE85D04, ORANGE_DARK = 0xFFC24E02, PEACH = 0xFFFDEBD7,
+      CARD = 0xFFFFFFFF, BORDER = 0xFFF1DCC0, GREEN = 0xFF12994A,
+      GREEN_BG = 0xFFDFF5E3, RED = 0xFFD92D20, RED_BG = 0xFFFDECEA;
+
+  LinearLayout content, navBar, navWrap, list;
+  ScrollView scroll;
+  TextView status, agentPill, waPill, todayBig, todayAmount, todaySub;
+  // WhatsApp screen live views (updated in place by the 2s poll)
+  TextView waTitle, waSub, waConn, waTileIcon, waErrorText, waLogText;
+  TextView waPairCode, waPairMsg;
+  LinearLayout waTile, waErrorCard, waRestartRow, waPairSection;
+  Switch waSwitch; Button waStartBtn; ImageView waQr; EditText waPhone;
+  boolean waGuard = false; String lastQrKey = "";
+  Handler h = new Handler(Looper.getMainLooper());
+  JSONArray orders = new JSONArray();
+  String tab = "queue"; boolean inDetail = false; boolean queuePolling=false; LinearLayout queueErr;
+  Bitmap passportPhoto = null;
+
+  SharedPreferences sp() { return getSharedPreferences("agent", 0); }
+  int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
+  void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+
+  // ================= small view helpers =================
+  TextView tv(String s, int size, int color, boolean bold) {
+    TextView t = new TextView(this);
+    t.setText(s); t.setTextSize(size); t.setTextColor(color);
+    if (bold) t.setTypeface(null, Typeface.BOLD);
+    return t;
+  }
+  TextView label(String s) { // small caps section label, e.g. TODAY
+    TextView t = tv(s, 12, MUTED, true);
+    t.setLetterSpacing(0.08f);
+    return t;
+  }
+  GradientDrawable rounded(int bg, int radiusDp, int stroke, int strokeDp) {
+    GradientDrawable d = new GradientDrawable();
+    d.setColor(bg); d.setCornerRadius(dp(radiusDp));
+    if (strokeDp > 0) d.setStroke(dp(strokeDp), stroke);
+    return d;
+  }
+  int darken(int c) {
+    return Color.rgb((int) (Color.red(c) * 0.88f), (int) (Color.green(c) * 0.88f),
+        (int) (Color.blue(c) * 0.88f));
+  }
+  StateListDrawable pressable(int bg, int radiusDp, int stroke, int strokeDp) {
+    StateListDrawable s = new StateListDrawable();
+    s.addState(new int[]{android.R.attr.state_pressed},
+        rounded(bg == CARD ? PEACH : darken(bg), radiusDp, stroke, strokeDp));
+    s.addState(new int[]{}, rounded(bg, radiusDp, stroke, strokeDp));
+    return s;
+  }
+  LinearLayout.LayoutParams lp(int w, int ht, int top) {
+    LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, ht);
+    p.topMargin = dp(top);
+    return p;
+  }
+  void add(LinearLayout parent, View child, int top) { parent.addView(child, lp(-1, -2, top)); }
+  LinearLayout row() {
+    LinearLayout r = new LinearLayout(this);
+    r.setOrientation(LinearLayout.HORIZONTAL);
+    r.setGravity(Gravity.CENTER_VERTICAL);
+    return r;
+  }
+  LinearLayout card() { // white rounded card, thin peach border
+    LinearLayout c = new LinearLayout(this);
+    c.setOrientation(LinearLayout.VERTICAL);
+    c.setBackground(rounded(CARD, 22, BORDER, 1));
+    c.setElevation(dp(3)); c.setPadding(dp(18), dp(16), dp(18), dp(16));
+    return c;
+  }
+  TextView pill(String s, int bg, int fg) {
+    TextView t = tv(s, 13, fg, true);
+    t.setSingleLine(true); t.setEllipsize(TextUtils.TruncateAt.END);
+    t.setGravity(Gravity.CENTER);
+    t.setPadding(dp(13), dp(7), dp(13), dp(7));
+    t.setBackground(rounded(bg, 999, 0, 0));
+    return t;
+  }
+  void setPill(TextView t, String s, int bg, int fg) {
+    if (t == null) return;
+    t.setText(s); t.setTextColor(fg); t.setBackground(rounded(bg, 999, 0, 0));
+  }
+  Button btn(String s, int bg) { // big filled button, preview style
+    Button b = new Button(this);
+    b.setText(s); b.setAllCaps(false); b.setTextSize(17);
+    b.setTypeface(null, Typeface.BOLD); b.setTextColor(Color.WHITE);
+    b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF),pressable(bg,16,0,0),null));
+    b.setStateListAnimator(null); b.setElevation(0);
+    b.setMinHeight(dp(56)); b.setElevation(dp(2)); b.setPadding(dp(16), dp(14), dp(16), dp(14));
+    return b;
+  }
+  Button outlineBtn(String s, int fg, int border) {
+    Button b = btn(s, CARD);
+    b.setTextColor(fg);
+    b.setBackground(pressable(CARD, 16, border, 1));
+    return b;
+  }
+  Button smallBtn(String s, int bg, int fg) {
+    Button b = btn(s, bg);
+    b.setTextColor(fg); b.setTextSize(14);
+    b.setMinHeight(dp(40)); b.setPadding(dp(14), dp(8), dp(14), dp(8));
+    b.setBackground(pressable(bg, 999, bg == CARD ? BORDER : 0, bg == CARD ? 1 : 0));
+    return b;
+  }
+  EditText input(String hint, int type) {
+    EditText e = new EditText(this);
+    e.setHint(hint); e.setHintTextColor(0xFFB4A08D);
+    e.setTextSize(16); e.setTextColor(INK); e.setSingleLine(true);
+    e.setInputType(type);
+    e.setBackground(rounded(CARD, 14, BORDER, 1));
+    e.setPadding(dp(15), dp(13), dp(15), dp(13));
+    return e;
+  }
+  void divider(LinearLayout parent) {
+    View v = new View(this);
+    v.setBackgroundColor(0xFFF6E7D2);
+    LinearLayout.LayoutParams p = lp(-1, Math.max(1, dp(1)), 10);
+    p.bottomMargin = dp(10);
+    parent.addView(v, p);
+  }
+  void infoRow(LinearLayout parent, String name, String value, int top) {
+    LinearLayout r = row();
+    r.addView(tv(name, 15, MUTED, false), new LinearLayout.LayoutParams(0, -2, 1));
+    TextView v = tv(value, 15, INK, true);
+    v.setGravity(Gravity.END);
+    r.addView(v, new LinearLayout.LayoutParams(0, -2, 1.4f));
+    parent.addView(r, lp(-1, -2, top));
+  }
+  // Header: orange logo tile (white square mark) + title + subtitle
+  void header(String title, String subtitle) {
+    LinearLayout r = row();
+    FrameLayout tile = new FrameLayout(this);
+    {GradientDrawable gd=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xFFF97316,0xFFEA580C,0xFFC2410C});gd.setCornerRadius(dp(16));tile.setBackground(gd);tile.setElevation(dp(4));}
+    View mark = new View(this);
+    mark.setBackground(rounded(0x00000000, 2, Color.WHITE, 2));
+    FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(dp(17), dp(17));
+    mp.gravity = Gravity.BOTTOM | Gravity.LEFT;
+    mp.leftMargin = dp(11); mp.bottomMargin = dp(11);
+    tile.addView(mark, mp);
+    r.addView(tile, new LinearLayout.LayoutParams(dp(54), dp(54)));
+    LinearLayout col = new LinearLayout(this);
+    col.setOrientation(LinearLayout.VERTICAL);
+    LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1);
+    cp.leftMargin = dp(14);
+    TextView t = tv(title, 26, INK, true); t.setLetterSpacing(-0.01f);
+    t.setSingleLine(true); t.setEllipsize(TextUtils.TruncateAt.END);
+    TextView s = tv(subtitle, 14, MUTED, false);
+    s.setSingleLine(true); s.setEllipsize(TextUtils.TruncateAt.END);
+    col.addView(t); col.addView(s, lp(-1, -2, 1));
+    r.addView(col, cp);
+    content.addView(r, lp(-1, -2, 2));
+  }
+  void sectionTitle(String title, String right) {
+    LinearLayout r = row();
+    r.addView(tv(title, 21, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
+    if (right != null) r.addView(tv(right, 13, MUTED, false));
+    content.addView(r, lp(-1, -2, 22));
+  }
+
+  // ================= shell + bottom nav =================
+  protected void onCreate(Bundle b) {
+    super.onCreate(b);
+    if (Build.VERSION.SDK_INT >= 33)
+      requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
+    getWindow().setStatusBarColor(CREAM);
+    getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+    LinearLayout shell = new LinearLayout(this);
+    shell.setOrientation(LinearLayout.VERTICAL);
+    {GradientDrawable bg=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xFFFFF8EC,0xFFFFF1DC,0xFFFFF6E9});shell.setBackground(bg);}
+    scroll = new ScrollView(this);
+    scroll.setFillViewport(true);
+    content = new LinearLayout(this);
+    content.setOrientation(LinearLayout.VERTICAL);
+    content.setPadding(dp(18), dp(16), dp(18), dp(30));
+    scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+    shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+    // Bottom nav: floating white rounded bar, icon + label, peach selected pill.
+    navWrap = new LinearLayout(this);
+    navWrap.setOrientation(LinearLayout.VERTICAL);
+    navWrap.setPadding(dp(12), dp(6), dp(12), dp(12));
+    navWrap.setBackgroundColor(0x00000000);
+    navBar = new LinearLayout(this);
+    navBar.setOrientation(LinearLayout.HORIZONTAL);
+    navBar.setBackground(rounded(CARD, 22, BORDER, 1)); navBar.setElevation(dp(6));
+    navBar.setPadding(dp(6), dp(6), dp(6), dp(6));
+    navWrap.addView(navBar, new LinearLayout.LayoutParams(-1, -2));
+    shell.addView(navWrap, new LinearLayout.LayoutParams(-1, -2));
+    setContentView(shell);
+    if (Api.secret(this, "agentkey") == null) setup(); else pinGate();
+  }
+  protected void onDestroy() { h.removeCallbacksAndMessages(null); super.onDestroy(); }
+  public void onBackPressed() {
+    if (inDetail) { tab = "queue"; home(); } else super.onBackPressed();
+  }
+  void buildNav() {
+    navBar.removeAllViews();
+    String[][] defs = {{"queue", "▦", "Queue"}, {"counter", "⬢", "Counter"},
+        {"passport", "▣", "Passport"}, {"whatsapp", "☎", "WhatsApp"},
+        {"settings", "⚙", "Settings"}};
+    for (String[] d : defs) {
+      final String key = d[0];
+      boolean sel = tab.equals(key);
+      LinearLayout item = new LinearLayout(this);
+      item.setOrientation(LinearLayout.VERTICAL);
+      item.setGravity(Gravity.CENTER);
+      item.setPadding(dp(2), dp(7), dp(2), dp(6));
+      item.setBackground(sel ? rounded(PEACH, 14, 0, 0) : rounded(0x00000000, 14, 0, 0));
+      item.setClickable(true); item.setFocusable(true); item.setForeground(new RippleDrawable(ColorStateList.valueOf(0x22EA580C),null,rounded(0xFFFFFFFF,14,0,0)));
+      TextView icon = tv(d[1], 18, sel ? ORANGE : MUTED, true);
+      icon.setGravity(Gravity.CENTER); icon.setSingleLine(true);
+      TextView lab = tv(d[2], 11, sel ? ORANGE : MUTED, sel);
+      lab.setGravity(Gravity.CENTER); lab.setSingleLine(true);
+      lab.setEllipsize(TextUtils.TruncateAt.END);
+      item.addView(icon, new LinearLayout.LayoutParams(-1, -2));
+      item.addView(lab, lp(-1, -2, 2));
+      item.setOnClickListener(v -> { tab = key; home(); });
+      navBar.addView(item, new LinearLayout.LayoutParams(0, -2, 1));
+    }
+  }
+  void showScreen(boolean withNav) {
+    h.removeCallbacksAndMessages(null);
+    content.removeAllViews();
+    navWrap.setVisibility(withNav ? View.VISIBLE : View.GONE);
+    if (withNav) buildNav();
+    scroll.post(() -> scroll.scrollTo(0, 0));
+  }
+  void home() {
+    inDetail = false;
+    try { // Node always runs (signature verify); WhatsApp only if wa_on
+      NodeBridge.writeConfig(this, Api.secret(this, "agentkey"), Api.secret(this, "geminikey"), null);
+      Intent ns = new Intent(this, NodeService.class);
+      if (Build.VERSION.SDK_INT >= 26) startForegroundService(ns); else startService(ns);
+    } catch (Exception e) {}
+    try {
+      Intent s = new Intent(this, PollService.class);
+      if (Build.VERSION.SDK_INT >= 26) startForegroundService(s); else startService(s);
+    } catch (Exception e) {}
+    showScreen(true);
+    if (tab.equals("queue")) queue();
+    else if (tab.equals("counter")) counter();
+    else if (tab.equals("passport")) passport();
+    else if (tab.equals("whatsapp")) whatsapp();
+    else settings();
+  }
+
+  // ================= setup / PIN =================
+  void setup() {
+    showScreen(false);
+    header("Android Agent", "Digital Seva Kendra · therajesh.shop");
+    LinearLayout c = card();
+    c.addView(tv("Set up this phone", 20, INK, true));
+    add(c, tv("Paste the AGENT_KEY from the PC config.env. "
+        + "The Gemini key is optional (WhatsApp AI help).", 15, MUTED, false), 8);
+    EditText key = input("Agent key",
+        InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+    add(c, key, 16);
+    EditText gem = input("Gemini API key (optional)",
+        InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+    add(c, gem, 12);
+    EditText pin = input("App PIN (4 digits, optional)",
+        InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+    add(c, pin, 12);
+    Button save = btn("Save & Open", ORANGE);
+    add(c, save, 18);
+    TextView setupErr = tv("", 14, RED, true);
+    setupErr.setVisibility(View.GONE);
+    add(c, setupErr, 12);
+    add(content, c, 20);
+    save.setOnClickListener(v -> {
+      String k = Api.normalizeKey(key.getText().toString());
+      if (k.length() < 8) { setupErr.setText("Paste the AGENT_KEY correctly — only the value after AGENT_KEY= in config.env."); setupErr.setVisibility(View.VISIBLE); return; }
+      save.setEnabled(false); save.setText("Checking key with website…");
+      setupErr.setVisibility(View.GONE);
+      new Thread(() -> {
+        String err = Api.validateAgentKey(k);
+        h.post(() -> {
+          save.setEnabled(true); save.setText("Save & Open");
+          if (!err.isEmpty()) { setupErr.setText(err); setupErr.setVisibility(View.VISIBLE); return; }
+          Api.saveSecret(this, "agentkey", k);
+          if (gem.getText().length() > 8) Api.saveSecret(this, "geminikey", gem.getText().toString().trim());
+          if (pin.getText().length() >= 4) Api.saveSecret(this, "pin", pin.getText().toString());
+          toast("Agent key OK ✓");
+          tab = "queue"; home();
+        });
+      }).start();
+    });
+  }
+  void pinGate() {
+    String pin = Api.secret(this, "pin");
+    if (pin == null) { home(); return; }
+    showScreen(false);
+    header("Android Agent", "Digital Seva Kendra · therajesh.shop");
+    LinearLayout c = card();
+    c.addView(tv("Enter PIN", 20, INK, true));
+    EditText e = input("PIN",
+        InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+    e.setGravity(Gravity.CENTER); e.setTextSize(22);
+    add(c, e, 16);
+    Button b = btn("Open", ORANGE);
+    add(c, b, 16);
+    add(content, c, 20);
+    b.setOnClickListener(v -> {
+      if (pin.equals(e.getText().toString())) home(); else toast("Wrong PIN");
+    });
+  }
+
+  // ================= shared order formatting =================
+  String money(String raw) {
+    try {
+      double d = Double.parseDouble(raw);
+      return "₹" + (d == Math.floor(d) ? String.valueOf((long) d) : String.valueOf(d));
+    } catch (Exception e) { return "₹" + raw; }
+  }
+  int pages(JSONObject o) {
+    JSONObject po = o.optJSONObject("printOptions");
+    int p = po != null ? po.optInt("totalPages", 0) : 0;
+    if (p <= 0) p = o.optInt("totalPages", 0);
+    if (p <= 0) {
+      JSONArray f = o.optJSONArray("files");
+      if (f != null) for (int i = 0; i < f.length(); i++)
+        p += f.optJSONObject(i) != null ? f.optJSONObject(i).optInt("pages", 0) : 0;
+    }
+    return p;
+  }
+  String serviceLabel(JSONObject o) {
+    JSONObject po = o.optJSONObject("printOptions");
+    String kind = po != null ? po.optString("kind", "doc") : "doc";
+    String source = o.optString("source", "").toLowerCase();
+    if (kind.equals("passport")) {
+      int photos = po != null ? po.optInt("photos", 0) : 0;
+      return "Passport Photo" + (photos > 0 ? " · " + photos + " PIC" : "");
+    }
+    if (kind.contains("id") || kind.contains("pvc")) return "ID / PVC Card";
+    String base = source.contains("web") || source.equals("") ? "Web Print" : source.contains("whats") || source.equals("wa") ? "WhatsApp Print"
+        : source.contains("tele") || source.equals("tg") ? "Telegram Print" : "Document Print";
+    int p = pages(o);
+    if (p > 0) return base + " · " + p + (p == 1 ? " page" : " pages");
+    return base + " · " + (po != null && po.optBoolean("color") ? "Colour" : "B&W");
+  }
+  String fileNames(JSONObject o) {
+    JSONArray f = o.optJSONArray("files");
+    StringBuilder sb = new StringBuilder();
+    if (f != null) for (int i = 0; i < f.length(); i++) {
+      if (sb.length() > 0) sb.append("\n");
+      sb.append(f.optJSONObject(i) != null ? f.optJSONObject(i).optString("name") : "");
+    }
+    return sb.toString().trim();
+  }
+  String paymentLabel(JSONObject o) {
+    String pay = o.optString("pay_status", ""), s = o.optString("status", "");
+    if (pay.equals("paid")) return "UPI Paid";
+    if (pay.equals("cash_received")) return "Cash Received";
+    if (pay.equals("free")) return "Free";
+    if (s.equals("cash_wait") || s.equals("wa_wait") || s.equals("pay_choose")) return "Cash Waiting";
+    if (s.equals("pay_wait")) return "Payment Waiting";
+    return "Payment Pending";
+  }
+  TextView statusPill(JSONObject o) {
+    String s = o.optString("status", ""), pay = o.optString("pay_status", "");
+    if (s.equals("cash_wait")) return pill("● Cash Waiting", ORANGE, Color.WHITE);
+    if (s.equals("pay_wait")) return pill("● Payment Waiting", ORANGE, Color.WHITE);
+    if (s.equals("wa_wait") || s.equals("pay_choose")) return pill("● Waiting", PEACH, ORANGE_DARK);
+    if (s.equals("pp_preview")) return pill("● Passport Preview", PEACH, ORANGE_DARK);
+    if (s.equals("approved")) return pill("● Ready to Print", GREEN, Color.WHITE);
+    if (s.equals("printing")) return pill("● Printing", PEACH, ORANGE_DARK);
+    if (s.equals("error")) return pill("● Error", RED, Color.WHITE);
+    if (s.equals("printed")) return pill("● Printed", GREEN_BG, GREEN);
+    if (s.equals("pending") && pay.equals("paid")) return pill("● UPI Paid", GREEN, Color.WHITE);
+    if (s.equals("pending")) return pill("● Pending", PEACH, ORANGE_DARK);
+    return pill("● " + s, PEACH, ORANGE_DARK);
+  }
+  boolean shopOpenNow() { // shop hours 7:30 AM – 8:00 PM IST
+    Calendar c = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"));
+    int mins = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
+    return mins >= 450 && mins < 1200;
+  }
+
+  // ================= Queue =================
+  void queue() {
+    header("Android Agent", "Digital Seva Kendra · therajesh.shop");
+    LinearLayout pills = row();
+    boolean paused = sp().getBoolean("paused", false);
+    agentPill = paused ? pill("● Paused", ORANGE, Color.WHITE)
+        : pill("● Agent Online", GREEN, Color.WHITE);
+    pills.addView(agentPill);
+    waPill = pill("WhatsApp: PC Primary", PEACH, ORANGE_DARK);
+    LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(-2, -2);
+    wp.leftMargin = dp(8);
+    pills.addView(waPill, wp);
+    add(content, pills, 16);
+    updateWaPill();
+    // Today card
+    LinearLayout today = card();
+    LinearLayout tHead = row();
+    tHead.addView(label("TODAY"), new LinearLayout.LayoutParams(0, -2, 1));
+    Button pause = smallBtn(paused ? "Resume" : "Pause", PEACH, ORANGE_DARK);
+    tHead.addView(pause);
+    today.addView(tHead);
+    pause.setOnClickListener(v -> {
+      sp().edit().putBoolean("paused", !sp().getBoolean("paused", false)).apply();
+      home();
+    });
+    LinearLayout tRow = row();
+    todayBig = tv("— orders", 30, INK, true);
+    tRow.addView(todayBig, new LinearLayout.LayoutParams(0, -2, 1));
+    todayAmount = tv("₹—", 30, ORANGE, true);
+    tRow.addView(todayAmount);
+    today.addView(tRow, lp(-1, -2, 4));
+    todaySub = tv("UPI ₹— · Cash ₹— · " + (shopOpenNow() ? "Shop Open" : "Shop Closed"),
+        14, MUTED, false);
+    today.addView(todaySub, lp(-1, -2, 2));
+    add(content, today, 16);
+    LinearLayout qHead = row();
+    qHead.addView(tv("Live Queue", 19, INK, true), new LinearLayout.LayoutParams(0,-2,1));
+    Button refresh = smallBtn("↻ Refresh", ORANGE, Color.WHITE); qHead.addView(refresh);
+    add(content, qHead, 18);
+    refresh.setOnClickListener(v -> { status.setText("Refreshing…"); load(); loadToday(); });
+    queueErr = card(); queueErr.setBackground(rounded(RED_BG, 16, RED, 1)); queueErr.setVisibility(View.GONE);
+    add(content, queueErr, 10);
+    status = tv("Loading…", 13, MUTED, false);
+    add(content, status, 4);
+    list = new LinearLayout(this);
+    list.setOrientation(LinearLayout.VERTICAL);
+    add(content, list, 12);
+    load();
+    loadToday();
+    if (!queuePolling) { queuePolling = true;
+      h.postDelayed(new Runnable() { public void run() {
+        if (tab.equals("queue") && !inDetail) { load(); loadToday(); }
+        h.postDelayed(this, 5000);
+      }}, 5000); }
+  }
+  void updateWaPill() {
+    if (waPill == null) return;
+    if (!sp().getBoolean("wa_on", false)) {
+      setPill(waPill, "WhatsApp: PC Primary", PEACH, ORANGE_DARK);
+      return;
+    }
+    JSONObject s = readWaStatus();
+    String state = s != null ? s.optString("state", "") : "";
+    if (state.equals("ready")) setPill(waPill, "WhatsApp: Phone Online", GREEN, Color.WHITE);
+    else if (state.equals("qr")) setPill(waPill, "WhatsApp: Scan QR", PEACH, ORANGE_DARK);
+    else if (state.equals("error")) setPill(waPill, "WhatsApp: Error", RED, Color.WHITE);
+    else setPill(waPill, "WhatsApp: Phone Starting", PEACH, ORANGE_DARK);
+  }
+  void loadToday() {
+    new Thread(() -> {
+      try {
+        JSONObject st = new JSONObject(Api.get(this, "admin/stats"));
+        int upi = st.optJSONObject("upi") != null ? st.optJSONObject("upi").optInt("amount") : 0;
+        int cash = st.optJSONObject("cash") != null ? st.optJSONObject("cash").optInt("amount") : 0;
+        h.post(() -> {
+          if (!tab.equals("queue") || inDetail || todayBig == null) return;
+          todayBig.setText(st.optInt("orders") + " orders");
+          todayAmount.setText("₹" + (upi + cash));
+          todaySub.setText("UPI ₹" + upi + " · Cash ₹" + cash + " · "
+              + (shopOpenNow() ? "Shop Open" : "Shop Closed"));
+        });
+      } catch (Exception e) { /* keep placeholders; queue error pill covers it */ }
+    }).start();
+  }
+  void load() {
+    new Thread(() -> {
+      try {
+        JSONObject j = new JSONObject(Api.get(this, "admin/orders"));
+        orders = j.getJSONArray("orders");
+        h.post(() -> {
+          if (!sp().getBoolean("paused", false))
+            setPill(agentPill, "● Agent Online", GREEN, Color.WHITE);
+          updateWaPill();
+          if (queueErr != null) queueErr.setVisibility(View.GONE);
+          render();
+        });
+      } catch (Exception e) {
+        h.post(() -> {
+          setPill(agentPill, "● Connection Error", RED, Color.WHITE);
+          String m = e.getMessage() == null ? "" : e.getMessage();
+          boolean keyBad = m.contains("401") || m.contains("403") || m.toLowerCase().contains("bad agent key");
+          if (status != null) status.setText(keyBad ? "Agent Key wrong — orders cannot load" : "Error: " + m);
+          if (queueErr != null && tab.equals("queue")) {
+            queueErr.removeAllViews(); queueErr.setVisibility(View.VISIBLE);
+            queueErr.addView(tv(keyBad ? "⚠ Agent Key is WRONG" : "⚠ Cannot load orders", 17, RED, true));
+            add(queueErr, tv(keyBad ? "Website rejected the key saved in this phone, so web/WhatsApp orders will not appear. Go to Settings → Agent Key, paste the correct key (Counter → Generate Agent Key, or PC config.env AGENT_KEY value), Check & Save, then Refresh."
+              : m + " — check internet, then tap Refresh.", 14, INK, false), 6);
+            Button go = btn(keyBad ? "Fix Agent Key in Settings" : "↻ Refresh", RED);
+            add(queueErr, go, 10);
+            go.setOnClickListener(v -> { if (keyBad) { tab="settings"; home(); } else load(); });
+          }
+        });
+      }
+    }).start();
+  }
+  static String tokenOf(JSONObject o) {   // token may be JSON null -> optString gives "null"
+    String t = o == null || o.isNull("token") ? "" : o.optString("token");
+    if (t.isEmpty() || t.equals("null")) t = o == null ? "" : o.optString("id");
+    return t.equals("null") ? "" : t;
+  }
+  void render() {
+    if (list == null || !tab.equals("queue") || inDetail) return;
+    list.removeAllViews();
+    int active = 0;
+    for (int i = 0; i < orders.length(); i++) {
+      try {
+        JSONObject o = orders.getJSONObject(i);
+        String s = o.optString("status");
+        if (s.equals("printed") || s.equals("rejected")) continue;
+        active++;
+        LinearLayout card = card();
+        card.setClickable(true); card.setFocusable(true);
+        LinearLayout r = row();
+        r.setGravity(Gravity.TOP);
+        TextView tile = tv("▦", 26, ORANGE, true);
+        tile.setGravity(Gravity.CENTER);
+        tile.setBackground(rounded(PEACH, 14, 0, 0));
+        r.addView(tile, new LinearLayout.LayoutParams(dp(56), dp(56)));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1);
+        cp.leftMargin = dp(14);
+        LinearLayout top = row();
+        TextView token = tv("#" + tokenOf(o), 18, INK, true);
+        token.setSingleLine(true); token.setEllipsize(TextUtils.TruncateAt.END);
+        top.addView(token, new LinearLayout.LayoutParams(0, -2, 1));
+        top.addView(tv(money(o.optString("amount")), 18, ORANGE, true));
+        col.addView(top);
+        TextView svc = tv(serviceLabel(o), 16, INK, true);
+        svc.setSingleLine(true); svc.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(svc, lp(-1, -2, 3));
+        String names = fileNames(o);
+        if (!names.isEmpty()) {
+          TextView fn = tv(names.split("\n")[0], 14, MUTED, false);
+          fn.setSingleLine(true); fn.setEllipsize(TextUtils.TruncateAt.END);
+          col.addView(fn, lp(-1, -2, 2));
+        }
+        LinearLayout pillRow = row();
+        pillRow.addView(statusPill(o));
+        col.addView(pillRow, lp(-1, -2, 10));
+        r.addView(col, cp);
+        card.addView(r);
+        card.setOnClickListener(v -> detail(o));
+        LinearLayout.LayoutParams clp = lp(-1, -2, active == 1 ? 0 : 12);
+        list.addView(card, clp);
+      } catch (Exception e) {}
+    }
+    if (active == 0) {
+      LinearLayout empty = card();
+      TextView t = tv("No active orders", 17, INK, true);
+      t.setGravity(Gravity.CENTER);
+      empty.addView(t);
+      TextView s2 = tv("New orders will appear here.", 14, MUTED, false);
+      s2.setGravity(Gravity.CENTER);
+      empty.addView(s2, lp(-1, -2, 4));
+      list.addView(empty);
+    }
+    if (status != null)
+      status.setText((sp().getBoolean("paused", false) ? "PAUSED · " : "")
+          + (active == 0 ? "Queue is clear" : active + " active order(s) · tap an order"));
+  }
+
+  // ================= Order detail =================
+  void detail(JSONObject o) {
+    inDetail = true;
+    showScreen(true); // bottom nav stays, Queue selected (as in preview)
+    String id = o.optString("id"), s = o.optString("status");
+    header("Order #" + tokenOf(o),
+        serviceLabel(o).split(" · ")[0] + " · " + paymentLabel(o));
+    Button back = smallBtn("← Queue", PEACH, ORANGE_DARK);
+    LinearLayout backRow = row();
+    backRow.addView(back);
+    add(content, backRow, 14);
+    back.setOnClickListener(v -> { tab = "queue"; home(); });
+    // Preview card
+    LinearLayout prev = card();
+    ImageView img = new ImageView(this);
+    img.setAdjustViewBounds(true);
+    img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+    img.setBackground(rounded(0xFFFFFBF4, 14, BORDER, 1));
+    img.setPadding(dp(10), dp(10), dp(10), dp(10));
+    img.setMinimumHeight(dp(220));
+    prev.addView(img, new LinearLayout.LayoutParams(-1, -2));
+    JSONArray f = o.optJSONArray("files");
+    String firstName = f != null && f.length() > 0 && f.optJSONObject(0) != null
+        ? f.optJSONObject(0).optString("name") : "";
+    int p = pages(o);
+    String cap = firstName + (p > 0 ? " · Page 1 of " + p : "")
+        + (f != null && f.length() > 1 ? " · " + f.length() + " files" : "");
+    if (!cap.trim().isEmpty()) prev.addView(tv(cap, 14, MUTED, false), lp(-1, -2, 12));
+    TextView sigLine = tv("", 14, GREEN, true);
+    sigLine.setVisibility(View.GONE);
+    prev.addView(sigLine, lp(-1, -2, 8));
+    add(content, prev, 14);
+    if (f != null && f.length() > 0) preview(f.optJSONObject(0), img, sigLine);
+    // Info card
+    LinearLayout info = card();
+    JSONObject po = o.optJSONObject("printOptions");
+    String printDesc = (po != null ? po.optString("paper", "A4") : "A4") + " "
+        + (po != null && po.optBoolean("color") ? "Colour" : "B&W")
+        + (p > 0 ? " · " + p + (p == 1 ? " page" : " pages") : "")
+        + " · " + (po != null ? Math.max(1, po.optInt("copies", 1)) : 1) + " copy";
+    infoRow(info, "Customer", o.optString("name", "Customer"), 0);
+    infoRow(info, "Print", printDesc, 10);
+    infoRow(info, "Payment", paymentLabel(o), 10);
+    infoRow(info, "Status", s, 10);
+    String names = fileNames(o);
+    if (!names.isEmpty()) infoRow(info, "Files", names, 10);
+    divider(info);
+    infoRow(info, "Amount", money(o.optString("amount")), 0);
+    add(content, info, 14);
+    // Approve / Reject row
+    boolean cashState = s.equals("cash_wait") || s.equals("pay_wait")
+        || s.equals("pay_choose") || s.equals("wa_wait");
+    if (cashState || s.equals("pending") || s.equals("error")) {
+      LinearLayout r = row();
+      Button ap = btn(cashState ? "✓ Cash Received" : "✓ Approve", GREEN);
+      r.addView(ap, new LinearLayout.LayoutParams(0, -2, 1));
+      Button rej = outlineBtn("✕ Reject", RED, RED);
+      LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, -2, 1);
+      rp.leftMargin = dp(12);
+      r.addView(rej, rp);
+      add(content, r, 18);
+      ap.setOnClickListener(v -> act(cashState ? "admin/cash-approve/" + id : "admin/approve/" + id));
+      rej.setOnClickListener(v -> confirmReject(id));
+    }
+    Button ipp = btn("Print on WiFi Printer", ORANGE);
+    add(content, ipp, 14);
+    ipp.setOnClickListener(v -> ippPrintOrder(o, true));
+    Button print = outlineBtn("Print Screen (WiFi / USB)", INK, BORDER);
+    add(content, print, 12);
+    print.setOnClickListener(v -> printOrder(o));
+    // Quiet text links, as in the preview
+    LinearLayout links = row();
+    links.setGravity(Gravity.CENTER);
+    TextView done = tv("Mark Printed", 14, MUTED, true);
+    done.setPadding(dp(8), dp(10), dp(8), dp(10));
+    done.setOnClickListener(v -> act("admin/done/" + id));
+    links.addView(done);
+    links.addView(tv("·", 14, MUTED, false));
+    TextView reprint = tv("Reprint", 14, MUTED, true);
+    reprint.setPadding(dp(8), dp(10), dp(8), dp(10));
+    reprint.setOnClickListener(v -> ippPrintOrder(o, false));
+    links.addView(reprint);
+    if (!(cashState || s.equals("pending") || s.equals("error"))) {
+      links.addView(tv("·", 14, MUTED, false));
+      TextView rej = tv("Reject", 14, RED, true);
+      rej.setPadding(dp(8), dp(10), dp(8), dp(10));
+      rej.setOnClickListener(v -> confirmReject(id));
+      links.addView(rej);
+    }
+    add(content, links, 8);
+  }
+  void confirmReject(String id) {
+    new AlertDialog.Builder(this).setTitle("Reject this order?")
+        .setPositiveButton("Reject", (d, w) -> act("admin/reject/" + id))
+        .setNegativeButton("Cancel", null).show();
+  }
+  void preview(JSONObject file, ImageView img, TextView sigLine) {
+    if (file == null) return;
+    new Thread(() -> {
+      try {
+        byte[] data = Api.req(this, "GET", "admin/file/" + file.optInt("id"));
+        data = sigStamp(data, file.optString("name"));   // badge in preview too, not only print
+        String note = lastSigNote;
+        if (sigLine != null && note != null && !note.isEmpty())
+          h.post(() -> { sigLine.setText(note); sigLine.setVisibility(View.VISIBLE); });
+        String name = file.optString("name").toLowerCase();
+        Bitmap bm = null;
+        if (name.endsWith(".pdf")) {
+          File t = new File(getCacheDir(), "prev.pdf");
+          FileOutputStream o = new FileOutputStream(t); o.write(data); o.close();
+          PdfRenderer r = new PdfRenderer(ParcelFileDescriptor.open(t, ParcelFileDescriptor.MODE_READ_ONLY));
+          PdfRenderer.Page pg = r.openPage(0);
+          bm = Bitmap.createBitmap(900, 1273, Bitmap.Config.ARGB_8888);
+          bm.eraseColor(Color.WHITE);
+          pg.render(bm, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+          pg.close(); r.close();
+        } else bm = BitmapFactory.decodeByteArray(data, 0, data.length);
+        Bitmap fb = bm;
+        h.post(() -> img.setImageBitmap(fb));
+      } catch (Exception e) { h.post(() -> toast("Preview failed")); }
+    }).start();
+  }
+  void act(String path) {
+    new Thread(() -> {
+      try {
+        Api.post(this, path);
+        h.post(() -> { toast("Done"); tab = "queue"; home(); });
+      } catch (Exception e) { h.post(() -> toast(e.getMessage())); }
+    }).start();
+  }
+
+  // ================= Printing (unchanged behaviour) =================
+  void ippPrintOrder(JSONObject o, boolean markDone) {
+    String ip = sp().getString("printer_ip", "").trim();
+    if (ip.isEmpty()) { toast("Set the printer IP in Settings first"); return; }
+    JSONArray f = o.optJSONArray("files");
+    if (f == null || f.length() == 0) { toast("No file"); return; }
+    toast("Printing…");
+    new Thread(() -> {
+      try {
+        JSONObject po = o.optJSONObject("printOptions");
+        for (int i = 0; i < f.length(); i++) {
+          JSONObject file = f.getJSONObject(i);
+          byte[] data = sigStamp(Api.req(this, "GET", "admin/file/" + file.optInt("id")), file.optString("name"));
+          String name = file.optString("name");
+          boolean pdf = name.toLowerCase().endsWith(".pdf");
+          IppPrint.Options op = new IppPrint.Options();
+          op.copies = po != null ? Math.max(1, po.optInt("copies", 1)) : 1;
+          op.color = po != null && po.optBoolean("color");
+          op.media = po != null && "4x6".equals(po.optString("paper"))
+              ? IppPrint.MEDIA_4X6 : IppPrint.MEDIA_A4;
+          op.jobName = "#" + tokenOf(o) + " " + name;
+          IppPrint.Result r = pdf ? IppPrint.printPdf(ip, data, op) : IppPrint.printJpeg(ip, data, op);
+          if (!r.ok) throw new Exception(r.error != null ? r.error : r.statusText);
+        }
+        if (markDone) Api.post(this, "admin/done/" + o.optString("id"));
+        h.post(() -> { toast("Printed ✓"); tab = "queue"; home(); });
+      } catch (Exception e) {
+        h.post(() -> toast("WiFi print failed: " + e.getMessage() + " — try Print Screen"));
+      }
+    }).start();
+  }
+  void printOrder(JSONObject o) {
+    JSONArray f = o.optJSONArray("files");
+    if (f == null || f.length() == 0) { toast("No file"); return; }
+    new Thread(() -> {
+      try {
+        for (int i = 0; i < f.length(); i++) {
+          JSONObject file = f.getJSONObject(i);
+          byte[] data = sigStamp(Api.req(this, "GET", "admin/file/" + file.optInt("id")), file.optString("name"));
+          String name = file.optString("name");
+          boolean pdf = name.toLowerCase().endsWith(".pdf");
+          File t = new File(getCacheDir(), "print_" + file.optInt("id") + (pdf ? ".pdf" : ".img"));
+          FileOutputStream out = new FileOutputStream(t); out.write(data); out.close();
+          h.post(() -> printFile(t, name, pdf));
+          Thread.sleep(800);
+        }
+      } catch (Exception e) { h.post(() -> toast("Print download failed: " + e.getMessage())); }
+    }).start();
+  }
+  void printFile(File file, String name, boolean pdf) {
+    PrintManager pm = (PrintManager) getSystemService(PRINT_SERVICE);
+    PrintAttributes at = new PrintAttributes.Builder()
+        .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+        .setMinMargins(PrintAttributes.Margins.NO_MARGINS).build();
+    if (pdf) {
+      pm.print(name, new PrintDocumentAdapter() {
+        public void onLayout(PrintAttributes o, PrintAttributes n, CancellationSignal c,
+            LayoutResultCallback cb, Bundle x) {
+          cb.onLayoutFinished(new PrintDocumentInfo.Builder(name)
+              .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT).build(), true);
+        }
+        public void onWrite(PageRange[] r, ParcelFileDescriptor d, CancellationSignal c,
+            WriteResultCallback cb) {
+          try {
+            FileInputStream in = new FileInputStream(file);
+            FileOutputStream out = new FileOutputStream(d.getFileDescriptor());
+            byte[] buf = new byte[16384]; int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            out.flush();
+            cb.onWriteFinished(new PageRange[]{PageRange.ALL_PAGES});
+          } catch (Exception e) { cb.onWriteFailed(e.getMessage()); }
+        }
+      }, at);
+    } else {
+      Bitmap bm = BitmapFactory.decodeFile(file.getAbsolutePath());
+      if (bm == null) return;
+      pm.print(name, new PrintDocumentAdapter() {
+        public void onLayout(PrintAttributes o, PrintAttributes n, CancellationSignal c,
+            LayoutResultCallback cb, Bundle x) {
+          cb.onLayoutFinished(new PrintDocumentInfo.Builder(name)
+              .setContentType(PrintDocumentInfo.CONTENT_TYPE_PHOTO).setPageCount(1).build(), true);
+        }
+        public void onWrite(PageRange[] r, ParcelFileDescriptor d, CancellationSignal c,
+            WriteResultCallback cb) {
+          try {
+            android.graphics.pdf.PdfDocument doc = new android.graphics.pdf.PdfDocument();
+            android.graphics.pdf.PdfDocument.PageInfo info =
+                new android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, 1).create();
+            android.graphics.pdf.PdfDocument.Page page = doc.startPage(info);
+            float sc = Math.min(595f / bm.getWidth(), 842f / bm.getHeight());
+            page.getCanvas().drawBitmap(bm, null,
+                new RectF(0, 0, bm.getWidth() * sc, bm.getHeight() * sc), null);
+            doc.finishPage(page);
+            doc.writeTo(new FileOutputStream(d.getFileDescriptor()));
+            doc.close();
+            cb.onWriteFinished(new PageRange[]{PageRange.ALL_PAGES});
+          } catch (Exception e) { cb.onWriteFailed(e.getMessage()); }
+        }
+      }, at);
+    }
+  }
+
+  // ================= Counter =================
+  void counter() {
+    header("Counter", "Today at the shop");
+    LinearLayout today = card();
+    today.addView(label("TODAY"));
+    LinearLayout tRow = row();
+    final TextView big = tv("— orders", 30, INK, true);
+    tRow.addView(big, new LinearLayout.LayoutParams(0, -2, 1));
+    final TextView amount = tv("₹—", 30, ORANGE, true);
+    tRow.addView(amount);
+    today.addView(tRow, lp(-1, -2, 4));
+    final TextView sub = tv("Loading…", 14, MUTED, false);
+    today.addView(sub, lp(-1, -2, 2));
+    add(content, today, 18);
+    LinearLayout detailCard = card();
+    detailCard.addView(tv("Collection", 18, INK, true));
+    final LinearLayout rows = new LinearLayout(this);
+    rows.setOrientation(LinearLayout.VERTICAL);
+    detailCard.addView(rows, lp(-1, -2, 6));
+    add(content, detailCard, 14);
+    LinearLayout priceCard = card();
+    priceCard.addView(tv("Prices", 18, INK, true));
+    final LinearLayout priceRows = new LinearLayout(this);
+    priceRows.setOrientation(LinearLayout.VERTICAL);
+    priceCard.addView(priceRows, lp(-1, -2, 6));
+    add(content, priceCard, 14);
+    Button web = btn("Open Website Counter", ORANGE);
+    add(content, web, 18);
+    web.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW,
+        Uri.parse("https://therajesh.shop/counter.html"))));
+    new Thread(() -> {
+      try {
+        JSONObject st = new JSONObject(Api.get(this, "admin/stats"));
+        JSONObject pr = new JSONObject(Api.get(this, "admin/prices")).optJSONObject("prices");
+        int upiA = st.optJSONObject("upi").optInt("amount");
+        int cashA = st.optJSONObject("cash").optInt("amount");
+        h.post(() -> {
+          if (!tab.equals("counter")) return;
+          big.setText(st.optInt("orders") + " orders");
+          amount.setText("₹" + (upiA + cashA));
+          sub.setText("UPI ₹" + upiA + " · Cash ₹" + cashA + " · "
+              + (shopOpenNow() ? "Shop Open" : "Shop Closed"));
+          rows.removeAllViews();
+          infoRow(rows, "UPI", "₹" + upiA + " (" + st.optJSONObject("upi").optInt("orders") + ")", 4);
+          infoRow(rows, "Cash", "₹" + cashA + " (" + st.optJSONObject("cash").optInt("orders") + ")", 10);
+          infoRow(rows, "Pages printed", String.valueOf(st.optInt("pages")), 10);
+          priceRows.removeAllViews();
+          if (pr != null) {
+            infoRow(priceRows, "B&W print", "₹" + pr.optString("bw"), 4);
+            infoRow(priceRows, "Colour print", "₹" + pr.optString("color"), 10);
+            infoRow(priceRows, "Photo 4×6", "₹" + pr.optString("photo4x6"), 10);
+            infoRow(priceRows, "Passport 4×6", "₹" + pr.optString("passport4x6"), 10);
+            infoRow(priceRows, "Passport A4", "₹" + pr.optString("passportA4"), 10);
+          }
+        });
+      } catch (Exception e) {
+        h.post(() -> { if (tab.equals("counter")) sub.setText("Error: " + e.getMessage()); });
+      }
+    }).start();
+  }
+
+  // ================= WhatsApp (default OFF, PC primary) =================
+  // Read status.json directly (not via NodeBridge) so opening this screen
+  // does not load the native Node libraries into the UI process.
+  JSONObject readWaStatus() {
+    try {
+      File f = new File(new File(getFilesDir(), "node-bridge"), "status.json");
+      if (!f.exists()) return null;
+      return new JSONObject(readAllText(f));
+    } catch (Exception e) { return null; }
+  }
+  String readAllText(File f) throws Exception {
+    FileInputStream in = new FileInputStream(f);
+    String s = new String(readAll(in), "UTF-8");
+    in.close();
+    return s;
+  }
+  String tailLog() {
+    File dir = new File(getFilesDir(), "node-bridge");
+    String[] names = {"bridge.log", "node-stdio.log"};
+    for (String name : names) {
+      File f = new File(dir, name);
+      if (!f.exists() || f.length() == 0) continue;
+      try {
+        RandomAccessFile raf = new RandomAccessFile(f, "r");
+        long len = raf.length(), from = Math.max(0, len - 8192);
+        raf.seek(from);
+        byte[] buf = new byte[(int) (len - from)];
+        raf.readFully(buf);
+        raf.close();
+        String text = new String(buf, "UTF-8");
+        String[] lines = text.split("\n");
+        StringBuilder sb = new StringBuilder();
+        for (int i = Math.max(0, lines.length - 30); i < lines.length; i++) {
+          if (sb.length() > 0) sb.append("\n");
+          sb.append(lines[i]);
+        }
+        String out = sb.toString().trim();
+        if (out.length() > 3000) out = "…" + out.substring(out.length() - 3000);
+        return name + ":\n" + out;
+      } catch (Exception e) { /* try next log */ }
+    }
+    return "(no log file yet)";
+  }
+  void whatsapp() {
+    header("WhatsApp Bot", "Same as Windows Agent");
+    boolean on = sp().getBoolean("wa_on", false);
+    // Bot ON/OFF card (preview)
+    LinearLayout bot = card();
+    LinearLayout r = row();
+    waTile = new LinearLayout(this);
+    waTile.setGravity(Gravity.CENTER);
+    waTile.setBackground(rounded(GREEN_BG, 14, 0, 0));
+    waTileIcon = tv("◎", 22, GREEN, true);
+    waTileIcon.setGravity(Gravity.CENTER);
+    waTile.addView(waTileIcon, new LinearLayout.LayoutParams(dp(44), dp(44)));
+    r.addView(waTile, new LinearLayout.LayoutParams(dp(44), dp(44)));
+    LinearLayout col = new LinearLayout(this);
+    col.setOrientation(LinearLayout.VERTICAL);
+    LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1);
+    cp.leftMargin = dp(12);
+    waTitle = tv(on ? "Bot is ON on phone" : "Bot is OFF on phone", 17, INK, true);
+    waTitle.setSingleLine(true); waTitle.setEllipsize(TextUtils.TruncateAt.END);
+    col.addView(waTitle);
+    waSub = tv(on ? "Starting…" : "PC is primary", 14, GREEN, true);
+    col.addView(waSub, lp(-1, -2, 2));
+    r.addView(col, cp);
+    waSwitch = new Switch(this);
+    waSwitch.setShowText(false);
+    waSwitch.setChecked(on);
+    waSwitch.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+    waSwitch.setTrackTintList(new ColorStateList(
+        new int[][]{{android.R.attr.state_checked}, {}},
+        new int[]{GREEN, 0xFFD8D2CC}));
+    r.addView(waSwitch);
+    bot.addView(r);
+    bot.setPadding(dp(14), dp(12), dp(14), dp(12));
+    add(bot, tv("Turn ON only when the shop PC is OFF.", 13, MUTED, false), 8);
+    add(content, bot, 12);
+    waSwitch.setOnCheckedChangeListener((v, checked) -> {
+      if (waGuard) return;
+      if (checked) { setWaSwitch(false); confirmStartWa(); }
+      else stopWa();
+    });
+    // Big start/stop button (preview)
+    waStartBtn = btn(on ? "Stop WhatsApp Bot" : "Start WhatsApp Bot", on ? RED : GREEN);
+    waStartBtn.setMinHeight(dp(48)); waStartBtn.setPadding(dp(16), dp(10), dp(16), dp(10));
+    add(content, waStartBtn, 10);
+    waStartBtn.setOnClickListener(v -> {
+      if (sp().getBoolean("wa_on", false)) stopWa(); else confirmStartWa();
+    });
+    // Error card (only when status state = error): real error + log tail
+    waErrorCard = card();
+    waErrorCard.setBackground(rounded(RED_BG, 20, 0xFFF3C6C0, 1));
+    waErrorCard.addView(tv("Bot error", 17, RED, true));
+    waErrorText = tv("", 14, INK, false);
+    waErrorCard.addView(waErrorText, lp(-1, -2, 6));
+    waErrorCard.addView(label("LOG (LAST LINES)"), lp(-1, -2, 14));
+    waLogText = tv("", 11, 0xFF5B4A3F, false);
+    waLogText.setTypeface(Typeface.MONOSPACE);
+    waErrorCard.addView(waLogText, lp(-1, -2, 6));
+    waErrorCard.setVisibility(View.GONE);
+    add(content, waErrorCard, 14);
+    // Connection card (preview) + QR + restart/logout when ON
+    LinearLayout conn = card();
+    conn.setPadding(dp(14), dp(12), dp(14), dp(12));
+    conn.addView(tv("Connection", 17, INK, true));
+    waConn = tv("Scan QR once to pair this phone.\nSession stays saved in the app.",
+        13, MUTED, false);
+    conn.addView(waConn, lp(-1, -2, 4));
+    // Pairing-code login: enter mobile number, get 8-digit code (no QR scan)
+    waPairSection = new LinearLayout(this);
+    waPairSection.setOrientation(LinearLayout.VERTICAL);
+    waPairSection.addView(tv("Login with mobile number", 15, INK, true));
+    waPairSection.addView(tv("Enter shop number, tap once, type the code in WhatsApp → Linked devices → Link with phone number.",
+        13, MUTED, false), lp(-1, -2, 4));
+    waPhone = input("WhatsApp number, e.g. 91XXXXXXXXXX",
+        InputType.TYPE_CLASS_PHONE);
+    String savedPhone = sp().getString("wa_phone", "");
+    if (!savedPhone.isEmpty()) waPhone.setText(savedPhone);
+    waPairSection.addView(waPhone, lp(-1, -2, 8));
+    Button pairBtn = btn("Fresh Login + Get Pairing Code", ORANGE);
+    pairBtn.setMinHeight(dp(48)); pairBtn.setPadding(dp(16), dp(10), dp(16), dp(10));
+    waPairSection.addView(pairBtn, lp(-1, -2, 8));
+    pairBtn.setOnClickListener(v -> requestPairingCode());
+    waPairCode = tv("", 28, INK, true);
+    waPairCode.setGravity(Gravity.CENTER);
+    waPairCode.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+    waPairCode.setLetterSpacing(0.12f);
+    waPairCode.setTextIsSelectable(true);
+    waPairCode.setBackground(rounded(PEACH, 16, BORDER, 1));
+    waPairCode.setPadding(dp(12), dp(10), dp(12), dp(10));
+    waPairCode.setVisibility(View.GONE);
+    waPairSection.addView(waPairCode, lp(-1, -2, 10));
+    waPairMsg = tv("", 14, MUTED, false);
+    waPairMsg.setGravity(Gravity.CENTER);
+    waPairMsg.setVisibility(View.GONE);
+    waPairSection.addView(waPairMsg, lp(-1, -2, 8));
+    conn.addView(waPairSection, lp(-1, -2, 2));
+    waQr = new ImageView(this);
+    waQr.setAdjustViewBounds(true);
+    waQr.setScaleType(ImageView.ScaleType.FIT_CENTER);
+    waQr.setVisibility(View.GONE);
+    LinearLayout.LayoutParams qrp = new LinearLayout.LayoutParams(dp(170), dp(170));
+    qrp.topMargin = dp(10); qrp.gravity = Gravity.CENTER_HORIZONTAL;
+    conn.addView(waQr, qrp);
+    waRestartRow = row();
+    Button restart = outlineBtn("Restart WhatsApp", INK, BORDER);
+    restart.setTextSize(15);
+    waRestartRow.addView(restart, new LinearLayout.LayoutParams(0, -2, 1));
+    Button logout = outlineBtn("Logout (fresh login)", RED, 0xFFF3C6C0);
+    logout.setTextSize(15);
+    LinearLayout.LayoutParams lop = new LinearLayout.LayoutParams(0, -2, 1);
+    lop.leftMargin = dp(12);
+    waRestartRow.addView(logout, lop);
+    waRestartRow.setVisibility(on ? View.VISIBLE : View.GONE);
+    conn.addView(waRestartRow, lp(-1, -2, 10));
+    restart.setOnClickListener(v -> NodeBridge.sendControl(this, "restart-wa", null));
+    logout.setOnClickListener(v -> NodeBridge.sendControl(this, "logout", null));
+    add(content, conn, 10);
+    // Features checklist (preview)
+    LinearLayout feat = card();
+    feat.setPadding(dp(14), dp(12), dp(14), dp(12));
+    TextView featHead = tv("Bot Features  ▾", 15, INK, true);
+    feat.addView(featHead);
+    LinearLayout featList = new LinearLayout(this);
+    featList.setOrientation(LinearLayout.VERTICAL);
+    featList.setVisibility(View.VISIBLE);
+    feat.addView(featList);
+    featHead.setOnClickListener(v -> {
+      boolean open = featList.getVisibility() != View.VISIBLE;
+      featList.setVisibility(open ? View.VISIBLE : View.GONE);
+      featHead.setText(open ? "Bot Features  ▾" : "Bot Features  ▸");
+    });
+    String[] items = {"Order flow  1 · 2 · 3", "Passport preview confirm",
+        "Cash Approve / Reject", "Double tick + blue tick", "Gemini help + voice notes"};
+    for (String it : items) {
+      LinearLayout fr = row();
+      fr.addView(tv("✓", 16, GREEN, true));
+      TextView t = tv(it, 14, INK, false);
+      LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, -2, 1);
+      tp.leftMargin = dp(12);
+      fr.addView(t, tp);
+      featList.addView(fr, lp(-1, -2, 8));
+    }
+    add(content, feat, 10);
+    TextView note = tv("Keep this app set to “Unrestricted” battery use, "
+        + "otherwise the bot may stop when the screen is off.", 13, MUTED, false);
+    add(content, note, 10);
+    lastQrKey = "";
+    updateWa();
+    h.postDelayed(new Runnable() {
+      public void run() {
+        if (!tab.equals("whatsapp")) return;
+        updateWa();
+        h.postDelayed(this, 2000);
+      }
+    }, 2000);
+  }
+  void setWaSwitch(boolean checked) {
+    waGuard = true;
+    if (waSwitch != null) waSwitch.setChecked(checked);
+    waGuard = false;
+  }
+  void confirmStartWa() {
+    new AlertDialog.Builder(this)
+        .setTitle("Is the PC bot OFF?")
+        .setMessage("Do not turn the phone bot ON while the shop PC is ON — "
+            + "both on the same number can disconnect WhatsApp. "
+            + "Tap Start only when the PC is OFF.")
+        .setPositiveButton("PC is OFF, Start", (d, w) -> startWa())
+        .setNegativeButton("Cancel", null).show();
+  }
+  void startWa() {
+    NodeBridge.clearStaleStopControl(this);
+    sp().edit().putBoolean("wa_on", true).commit();
+    // Write config from the main process first: the :node process reading
+    // SharedPreferences secrets is not multi-process safe.
+    try { NodeBridge.writeConfig(this, Api.secret(this, "agentkey"),
+        Api.secret(this, "geminikey"), null); } catch (Exception e) {}
+    Intent s = new Intent(this, NodeService.class);
+    if (Build.VERSION.SDK_INT >= 26) startForegroundService(s); else startService(s);
+    toast("Phone bot starting — scan the QR or use a pairing code");
+    home();
+  }
+  void requestPairingCode() {
+    String digits = waPhone == null ? "" : waPhone.getText().toString().replaceAll("[^0-9]", "");
+    if (digits.length() < 10) {
+      toast("Enter the WhatsApp number with country code, e.g. 91XXXXXXXXXX");
+      return;
+    }
+    sp().edit().putString("wa_phone", digits).apply();
+    if (sp().getBoolean("wa_on", false)) {
+      sendPairingControl(digits);
+      toast("Requesting pairing code…");
+    } else {
+      // Bot is OFF: same PC-primary confirm, then start + queue the request
+      // (control.json is read by Node on boot, so the code comes by itself).
+      new AlertDialog.Builder(this)
+          .setTitle("Is the PC bot OFF?")
+          .setMessage("Do not turn the phone bot ON while the shop PC is ON — "
+              + "both on the same number can disconnect WhatsApp. "
+              + "Tap Start only when the PC is OFF.")
+          .setPositiveButton("PC is OFF, Start", (d, w) -> {
+            startWa();
+            sendPairingControl(digits);
+            toast("Bot starting — pairing code will appear here");
+          })
+          .setNegativeButton("Cancel", null).show();
+    }
+  }
+  void sendPairingControl(String digits) {
+    try {
+      JSONObject extra = new JSONObject();
+      extra.put("phone", digits);
+      NodeBridge.sendControl(this, "pairing-code", extra);
+    } catch (Exception e) {}
+    if (waPairMsg != null) {
+      waPairMsg.setText("Requesting code for +" + digits + " …");
+      waPairMsg.setTextColor(MUTED);
+      waPairMsg.setVisibility(View.VISIBLE);
+    }
+  }
+  void stopWa() {
+    sp().edit().putBoolean("wa_on", false).apply();
+    try { NodeBridge.writeConfig(this, Api.secret(this, "agentkey"), Api.secret(this, "geminikey"), null); } catch (Exception e) {}
+    try { NodeBridge.sendControl(this, "wa-off", null); } catch (Exception e) {}
+    toast("Phone bot OFF — PC is primary");
+    home();
+  }
+  void updateWa() {
+    if (waTitle == null || !tab.equals("whatsapp")) return;
+    boolean on = sp().getBoolean("wa_on", false);
+    JSONObject s = readWaStatus();
+    String state = s != null ? s.optString("state", "") : "";
+    String error = s != null ? s.optString("error", "") : "";
+    String number = s != null ? s.optString("number", "") : "";
+    String pairCode = s != null ? s.optString("pairingCode", "") : "";
+    String pairErr = s != null ? s.optString("pairingError", "") : "";
+    long updatedAt = s != null ? s.optLong("updatedAt", 0) : 0;
+    boolean stale = on && updatedAt > 0 && System.currentTimeMillis() - updatedAt > 60000
+        && !state.equals("error");
+    waTitle.setText(on ? "Bot is ON on phone" : "Bot is OFF on phone");
+    setWaSwitch(on);
+    waStartBtn.setText(on ? "Stop WhatsApp Bot" : "Start WhatsApp Bot");
+    waStartBtn.setBackground(pressable(on ? RED : GREEN, 16, 0, 0));
+    waRestartRow.setVisibility(on ? View.VISIBLE : View.GONE);
+    // tile + subtitle + connection text by state
+    int tileBg = GREEN_BG, tileFg = GREEN;
+    if (!on) {
+      waSub.setText("PC is primary"); waSub.setTextColor(GREEN);
+      waConn.setText("Pair this phone once — scan the QR, or login with "
+          + "the mobile number below. Session stays saved in the app.");
+    } else if (state.equals("ready")) {
+      waSub.setText("Connected" + (number.isEmpty() ? "" : " · +" + number));
+      waSub.setTextColor(GREEN);
+      waConn.setText("WhatsApp is connected on this phone.\n"
+          + "Keep the PC bot OFF while this is ON.");
+    } else if (state.equals("qr")) {
+      tileBg = PEACH; tileFg = ORANGE;
+      waSub.setText(pairCode.isEmpty() ? "Waiting for QR scan" : "Enter the pairing code");
+      waSub.setTextColor(ORANGE_DARK);
+      waConn.setText(pairCode.isEmpty()
+          ? "Login with mobile number below, or scan the QR."
+          : "Type the code in WhatsApp → Linked devices → Link with phone number.");
+    } else if (state.equals("error")) {
+      tileBg = RED_BG; tileFg = RED;
+      waSub.setText("Error — see below"); waSub.setTextColor(RED);
+      waConn.setText("The bot could not start. The error and log are shown above.");
+    } else if (stale) {
+      tileBg = PEACH; tileFg = ORANGE;
+      waSub.setText("Not responding"); waSub.setTextColor(ORANGE_DARK);
+      waConn.setText("The bot has not reported for over a minute. "
+          + "Tap Stop, then Start again.");
+    } else {
+      tileBg = PEACH; tileFg = ORANGE;
+      String nice = state.equals("extracting") ? "Preparing bot files…"
+          : state.equals("authenticated") ? "Paired — connecting…"
+          : state.equals("disconnected") ? "Disconnected — reconnecting…"
+          : state.equals("loggedout") ? "Logged out — fresh QR coming…"
+          : state.equals("no-key") ? "Agent key missing"
+          : "Starting…";
+      waSub.setText(nice); waSub.setTextColor(ORANGE_DARK);
+      waConn.setText("Please wait a few seconds. "
+          + "Then scan the QR, or login with the mobile number below.");
+    }
+    waTile.setBackground(rounded(tileBg, 14, 0, 0));
+    waTileIcon.setTextColor(tileFg);
+    // QR image
+    String qrPath = s != null ? s.optString("qrPng", "") : "";
+    if (on && state.equals("qr") && !qrPath.isEmpty()) {
+      File qf = new File(qrPath);
+      String key = qrPath + ":" + qf.lastModified() + ":" + qf.length();
+      if (!key.equals(lastQrKey)) {
+        lastQrKey = key;
+        Bitmap bm = BitmapFactory.decodeFile(qrPath);
+        if (bm != null) waQr.setImageBitmap(bm);
+      }
+      waQr.setVisibility(View.VISIBLE);
+    } else {
+      waQr.setVisibility(View.GONE);
+      lastQrKey = "";
+    }
+    // Pairing code (8 chars, shown as XXXX-XXXX) + pairing message/error
+    if (waPairCode != null) {
+      boolean showCode = on && !pairCode.isEmpty() && !state.equals("ready");
+      if (showCode) {
+        String c = pairCode.replaceAll("[^A-Za-z0-9]", "").toUpperCase();
+        waPairCode.setText(c.length() == 8 ? c.substring(0, 4) + "-" + c.substring(4) : c);
+        waPairCode.setVisibility(View.VISIBLE);
+        waPairMsg.setText("Type it now in WhatsApp. Do not tap the button again while typing.");
+        waPairMsg.setTextColor(MUTED);
+        waPairMsg.setVisibility(View.VISIBLE);
+      } else {
+        waPairCode.setVisibility(View.GONE);
+        if (!pairErr.isEmpty() && on) {
+          waPairMsg.setText(pairErr);
+          waPairMsg.setTextColor(RED);
+          waPairMsg.setVisibility(View.VISIBLE);
+        } else if (state.equals("ready")) {
+          waPairMsg.setVisibility(View.GONE);
+        }
+        // else keep the "Requesting code…" message set by the button
+      }
+      if (waPairSection != null)
+        waPairSection.setVisibility(state.equals("ready") && on ? View.GONE : View.VISIBLE);
+    }
+    String keyErr = s != null ? s.optString("keyError", "") : "";
+    // Error card: actual error text + log tail whenever status is error
+    if (!keyErr.isEmpty() && on) {
+      waErrorCard.setVisibility(View.VISIBLE);
+      waErrorText.setText(keyErr);
+      waLogText.setText(tailLog());
+    } else if (state.equals("error")) {
+      waErrorCard.setVisibility(View.VISIBLE);
+      waErrorText.setText((error.isEmpty() ? "No error message was saved." : error)
+          + (on ? "" : "\n(This is from the last run — the bot is OFF now.)"));
+      waLogText.setText(tailLog());
+    } else {
+      waErrorCard.setVisibility(View.GONE);
+    }
+  }
+
+  // ================= Passport =================
+  Spinner spinner(String[] items) {
+    Spinner spn = new Spinner(this);
+    ArrayAdapter<String> ad = new ArrayAdapter<String>(this,
+        android.R.layout.simple_spinner_item, items);
+    ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+    spn.setAdapter(ad);
+    spn.setBackground(rounded(CARD, 14, BORDER, 1));
+    spn.setPadding(dp(12), dp(10), dp(12), dp(10));
+    return spn;
+  }
+  void passport() {
+    header("Passport", "Passport photo sheet");
+    LinearLayout c = card();
+    c.addView(tv("Make a passport sheet", 19, INK, true));
+    add(c, tv("Choose a photo — background is removed on this phone, then the sheet is made here. No PC needed.", 14, MUTED, false), 8);
+    Button pick = outlineBtn("Choose Photo", ORANGE_DARK, BORDER);
+    add(c, pick, 16);
+    pick.setOnClickListener(v -> {
+      Intent i = new Intent(Intent.ACTION_GET_CONTENT); i.setType("image/*");
+      startActivityForResult(i, 7);
+    });
+    final ImageView img = new ImageView(this);
+    img.setAdjustViewBounds(true); img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+    img.setBackground(rounded(0xFFFFFBF4, 14, BORDER, 1)); img.setMinimumHeight(dp(180));
+    if (passportPhoto != null) img.setImageBitmap(passportPhoto);
+    c.addView(img, lp(-1, -2, 14));
+    final CheckBox bg = new CheckBox(this);
+    bg.setText("Remove background (white)"); bg.setChecked(true);
+    bg.setTextSize(15); bg.setTextColor(INK);
+    bg.setButtonTintList(ColorStateList.valueOf(ORANGE));
+    c.addView(bg, lp(-1, -2, 12));
+    c.addView(label("BACKGROUND COLOUR"), lp(-1, -2, 10));
+    final Spinner bgCol = spinner(new String[]{"White", "Blue", "Orange", "Green"});
+    c.addView(bgCol, lp(-1, -2, 8));
+    c.addView(label("PHOTO SIZE"), lp(-1, -2, 16));
+    final Spinner size = spinner(new String[]{"30x35 (3x3.5cm)", "35x45", "25x35", "2x2 inch"});
+    c.addView(size, lp(-1, -2, 8));
+    final CheckBox a4 = new CheckBox(this);
+    a4.setText("A4 sheet (otherwise 4×6)"); a4.setTextSize(15); a4.setTextColor(INK);
+    a4.setButtonTintList(ColorStateList.valueOf(ORANGE));
+    c.addView(a4, lp(-1, -2, 12));
+    c.addView(label("HOW MANY PHOTOS"), lp(-1, -2, 10));
+    final Spinner count = spinner(new String[]{"6"});
+    c.addView(count, lp(-1, -2, 8));
+    Runnable refill = () -> {
+      String sk = size.getSelectedItem().toString().split(" ")[0];
+      int[] counts = PassportSheet.allowedCounts(sk, a4.isChecked());
+      String[] items = new String[counts.length];
+      for (int i = 0; i < counts.length; i++) items[i] = counts[i] + " PIC";
+      ArrayAdapter<String> ad = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items);
+      ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+      count.setAdapter(ad);
+      if (items.length > 1) count.setSelection(1);
+    };
+    size.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+      public void onItemSelected(AdapterView<?> p, View v, int i, long id) { refill.run(); }
+      public void onNothingSelected(AdapterView<?> p) {}
+    });
+    a4.setOnCheckedChangeListener((b, chk) -> refill.run());
+    refill.run();
+    Button make = btn("Remove Background & Make Sheet", ORANGE);
+    add(c, make, 16);
+    final TextView ppStatus = tv("", 14, MUTED, true);
+    add(c, ppStatus, 10);
+    final LinearLayout printSlot = new LinearLayout(this);
+    printSlot.setOrientation(LinearLayout.VERTICAL);
+    c.addView(printSlot, lp(-1, -2, 0));
+    add(content, c, 18);
+    make.setOnClickListener(v -> {
+      if (passportPhoto == null) { toast("Choose a photo first"); return; }
+      String sk = size.getSelectedItem().toString().split(" ")[0];
+      int n = Integer.parseInt(count.getSelectedItem().toString().split(" ")[0]);
+      int[] cols = {0xFFFFFFFF, 0xFFD6E8FA, 0xFFFFE3C4, 0xFFD3F0D8};
+      int bgColor = cols[bgCol.getSelectedItemPosition()];
+      make.setEnabled(false); ppStatus.setText(bg.isChecked() ? "Removing background…" : "Making sheet…");
+      new Thread(() -> {
+        try {
+          Bitmap photo = passportPhoto; String note = "";
+          if (bg.isChecked()) {
+            try { photo = BgRemoval.remove(this, passportPhoto); note = "Background removed ✓ · "; }
+            catch (Throwable e) { note = "Background removal failed (" + e.getMessage() + "), original used · "; }
+          }
+          Bitmap sheet = PassportSheet.buildSheet(photo, Math.min(n, PassportSheet.perSheet(sk, a4.isChecked())), sk, a4.isChecked(), bgColor);
+          File t = new File(getCacheDir(), "passport_sheet.jpg");
+          PassportSheet.saveJpeg(sheet, t);
+          final String fnote = note;
+          Bitmap preview = sheet.getWidth() > 900 ? Bitmap.createScaledBitmap(sheet, 900, sheet.getHeight() * 900 / sheet.getWidth(), true) : sheet;
+          h.post(() -> {
+            make.setEnabled(true);
+            ppStatus.setText(fnote + "Sheet ready: " + n + " PIC · " + sk + (a4.isChecked() ? " · A4" : " · 4×6"));
+            img.setImageBitmap(preview);
+            printSlot.removeAllViews();
+            Button pr = btn("Print Sheet (WiFi Printer)", GREEN);
+            printSlot.addView(pr, lp(-1, -2, 14));
+            pr.setOnClickListener(x -> {
+              String ip = sp().getString("printer_ip", "").trim();
+              if (ip.isEmpty()) { toast("Set the printer IP in Settings"); return; }
+              new Thread(() -> {
+                try {
+                  byte[] d = readAll(new FileInputStream(t));
+                  IppPrint.Options op = new IppPrint.Options();
+                  op.color = true; op.media = a4.isChecked() ? IppPrint.MEDIA_A4 : IppPrint.MEDIA_4X6;
+                  op.jobName = "Passport sheet";
+                  IppPrint.Result r = IppPrint.printJpeg(ip, d, op);
+                  h.post(() -> toast(r.ok ? "Printed ✓" : "Print failed: " + r.error));
+                } catch (Exception e) { h.post(() -> toast(e.getMessage())); }
+              }).start();
+            });
+            Button ps = outlineBtn("Print Screen (WiFi / USB)", INK, BORDER);
+            printSlot.addView(ps, lp(-1, -2, 10));
+            ps.setOnClickListener(x -> printFile(t, "Passport sheet", false));
+          });
+        } catch (Throwable e) { h.post(() -> { make.setEnabled(true); ppStatus.setText("Sheet failed: " + e.getMessage()); }); }
+      }).start();
+    });
+  }
+  // Signed PDF: verify + badge stamp via embedded Node (same core as Windows/website). Fail-open.
+  volatile String lastSigNote = "";
+  byte[] sigStamp(byte[] data, String name) {
+    lastSigNote = "";
+    if (data == null || !name.toLowerCase().endsWith(".pdf")) return data;
+    try {
+      File dir = NodeBridge.bridgeDir(this); dir.mkdirs();
+      String id = String.valueOf(System.currentTimeMillis());
+      File in = new File(dir, "sig-in-" + id + ".pdf"), out = new File(dir, "sig-out-" + id + ".pdf"), res = new File(dir, "sig-res-" + id + ".json");
+      FileOutputStream fo = new FileOutputStream(in); fo.write(data); fo.close();
+      JSONObject extra = new JSONObject();
+      extra.put("in", in.getAbsolutePath()); extra.put("out", out.getAbsolutePath()); extra.put("result", res.getAbsolutePath());
+      NodeBridge.sendControl(this, "sig-stamp", extra);
+      for (int i = 0; i < 60 && !res.exists(); i++) Thread.sleep(500);
+      byte[] result = data;
+      if (res.exists()) {
+        JSONObject v = new JSONObject(new String(readAll(new FileInputStream(res)), "UTF-8"));
+        if (v.optBoolean("stamped") && out.exists()) {
+          result = readAll(new FileInputStream(out));
+          String kind = v.optString("kind");
+          lastSigNote = ("valid".equals(kind) ? "✓ Signature valid" : "invalid".equals(kind) ? "✕ Signature Invalid" : "? Signature Not Verified")
+              + (v.optString("signer").isEmpty() ? "" : " · " + v.optString("signer")) + " — badge stamped";
+          h.post(() -> toast(lastSigNote));
+        } else if (v.optBoolean("signed")) {
+          lastSigNote = "Signed PDF: " + v.optString("kind");
+          h.post(() -> toast(lastSigNote));
+        }
+      }
+      in.delete(); out.delete(); res.delete();
+      return result;
+    } catch (Exception e) { return data; }
+  }
+  static byte[] readAll(InputStream in) throws Exception {
+    ByteArrayOutputStream b = new ByteArrayOutputStream();
+    byte[] buf = new byte[16384]; int n;
+    while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
+    return b.toByteArray();
+  }
+  protected void onActivityResult(int req, int res, Intent data) {
+    super.onActivityResult(req, res, data);
+    if (req == 7 && res == RESULT_OK && data != null && data.getData() != null) {
+      try {
+        InputStream in1 = getContentResolver().openInputStream(data.getData());
+        int rot = PassportSheet.exifRotationDegrees(in1); in1.close();
+        InputStream in2 = getContentResolver().openInputStream(data.getData());
+        BitmapFactory.Options bo = new BitmapFactory.Options(); bo.inJustDecodeBounds = true;
+        BitmapFactory.decodeStream(in2, null, bo); in2.close();
+        int sample = 1; while (bo.outWidth / sample > 1600 || bo.outHeight / sample > 1600) sample *= 2;
+        InputStream in = getContentResolver().openInputStream(data.getData());
+        BitmapFactory.Options o2 = new BitmapFactory.Options(); o2.inSampleSize = sample;
+        passportPhoto = PassportSheet.rotate(BitmapFactory.decodeStream(in, null, o2), rot);
+        in.close();
+        tab = "passport"; home();
+      } catch (Exception e) { toast("Could not read that photo"); }
+    }
+  }
+
+  // ================= Agent Log (Settings) =================
+  String tailFile(File f, int maxLines, int maxChars) {
+    if (!f.exists() || f.length() == 0) return "(empty / not created yet)";
+    try {
+      RandomAccessFile raf = new RandomAccessFile(f, "r");
+      long len = raf.length(), from = Math.max(0, len - 262144);
+      raf.seek(from);
+      byte[] buf = new byte[(int) (len - from)];
+      raf.readFully(buf); raf.close();
+      String[] lines = new String(buf, "UTF-8").split("\n");
+      StringBuilder sb = new StringBuilder();
+      for (int i = Math.max(0, lines.length - maxLines); i < lines.length; i++) {
+        if (sb.length() > 0) sb.append("\n");
+        sb.append(lines[i]);
+      }
+      String out = sb.toString().trim();
+      if (out.length() > maxChars) out = "…" + out.substring(out.length() - maxChars);
+      return out.isEmpty() ? "(empty)" : out;
+    } catch (Exception e) { return "(could not read: " + e.getMessage() + ")"; }
+  }
+  String agentLogText() {
+    StringBuilder sb = new StringBuilder();
+    sb.append("Android Agent Log\n");
+    sb.append("Time: ").append(new java.util.Date().toString()).append("\n");
+    sb.append("Phone bot switch: ").append(sp().getBoolean("wa_on", false) ? "ON" : "OFF").append("\n");
+    JSONObject s = readWaStatus();
+    if (s == null) sb.append("WhatsApp status: (no status file yet — bot never started)\n");
+    else {
+      sb.append("WhatsApp status: ").append(s.optString("state", "?"));
+      if (!s.optString("number").isEmpty()) sb.append(" · +").append(s.optString("number"));
+      sb.append("\n");
+      if (!s.optString("error").isEmpty())
+        sb.append("Error: ").append(s.optString("error")).append("\n");
+      long upd = s.optLong("updatedAt", 0);
+      if (upd > 0) sb.append("Status updated: ").append(new java.util.Date(upd).toString()).append("\n");
+    }
+    File dir = new File(getFilesDir(), "node-bridge");
+    sb.append("\n--- bridge.log (Baileys / WhatsApp) ---\n");
+    sb.append(tailFile(new File(dir, "bridge.log"), 120, 12000));
+    sb.append("\n\n--- node-stdio.log (Node startup) ---\n");
+    sb.append(tailFile(new File(dir, "node-stdio.log"), 60, 6000));
+    return sb.toString();
+  }
+
+  // ================= Settings =================
+  void settings() {
+    header("Settings", "Printer, keys and app");
+    // WiFi printer card
+    LinearLayout printer = card();
+    printer.addView(tv("WiFi Printer", 19, INK, true));
+    add(printer, tv("Printer IP — shown on the printer screen / network page, "
+        + "for example 192.168.1.50.", 14, MUTED, false), 6);
+    EditText ip = input("192.168.1.50", InputType.TYPE_CLASS_TEXT);
+    ip.setText(sp().getString("printer_ip", ""));
+    add(printer, ip, 14);
+    Button saveIp = btn("Save Printer IP", ORANGE);
+    add(printer, saveIp, 14);
+    saveIp.setOnClickListener(v -> {
+      sp().edit().putString("printer_ip", ip.getText().toString().trim()).apply();
+      toast("Saved");
+    });
+    Button test = outlineBtn("Test Printer (IPP)", INK, BORDER);
+    add(printer, test, 12);
+    test.setOnClickListener(v -> {
+      String t = ip.getText().toString().trim();
+      if (t.isEmpty()) { toast("Enter the printer IP"); return; }
+      toast("Checking…");
+      new Thread(() -> {
+        IppPrint.PrinterInfo pi = IppPrint.getPrinterAttributes(t);
+        h.post(() -> toast(pi.ok
+            ? "Printer: " + pi.makeModel + " · " + pi.stateText + " · PDF: " + (pi.supportsPdf ? "yes" : "no")
+            : "Not reachable: " + pi.error));
+      }).start();
+    });
+    Button disc = outlineBtn("Find WiFi Printer (Auto)", INK, BORDER);
+    add(printer, disc, 12);
+    disc.setOnClickListener(v -> {
+      toast("Searching 6s…");
+      final boolean[] found = {false};
+      IppPrint.discover(this, 6000, new IppPrint.DiscoveryCallback() {
+        public void onFound(IppPrint.DiscoveredPrinter p) {
+          found[0] = true;
+          h.post(() -> { ip.setText(p.host); toast("Found: " + p.name + " " + p.host); });
+        }
+        public void onError(String e) { h.post(() -> toast(e)); }
+        public void onFinished() {
+          h.post(() -> { if (!found[0]) toast("No IPP printer found — enter the IP by hand"); });
+        }
+      });
+    });
+    add(content, printer, 18);
+    // Auto-print card
+    LinearLayout autoCard = card();
+    autoCard.addView(tv("Auto-Print", 19, INK, true));
+    CheckBox auto = new CheckBox(this);
+    auto.setText("Auto-print approved orders to WiFi printer");
+    auto.setTextSize(15); auto.setTextColor(INK);
+    auto.setButtonTintList(ColorStateList.valueOf(ORANGE));
+    auto.setChecked(sp().getBoolean("auto_ipp", false));
+    autoCard.addView(auto, lp(-1, -2, 10));
+    auto.setOnCheckedChangeListener((v, c) -> sp().edit().putBoolean("auto_ipp", c).apply());
+    add(autoCard, tv("If auto-print is ON here, keep the PC auto-print OFF, "
+        + "otherwise orders print twice. Cash orders never auto-print.",
+        13, ORANGE_DARK, false), 8);
+    add(content, autoCard, 14);
+    // Agent key card (re-enter if website rejected it)
+    LinearLayout keyCard = card();
+    keyCard.addView(tv("Agent Key", 19, INK, true));
+    add(keyCard, tv("If orders do not load or the log says “Website rejected the AGENT_KEY”, "
+        + "paste the key again — only the value after AGENT_KEY= in the PC config.env. "
+        + "It is checked with the website before saving.", 14, MUTED, false), 6);
+    EditText agentKeyIn = input("AGENT_KEY value",
+        InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+    add(keyCard, agentKeyIn, 14);
+    Button saveKey = btn("Check & Save Agent Key", ORANGE);
+    add(keyCard, saveKey, 12);
+    TextView keyMsg = tv("", 14, RED, true);
+    keyMsg.setVisibility(View.GONE);
+    add(keyCard, keyMsg, 10);
+    saveKey.setOnClickListener(v -> {
+      String k = Api.normalizeKey(agentKeyIn.getText().toString());
+      saveKey.setEnabled(false); saveKey.setText("Checking…");
+      new Thread(() -> {
+        String err = Api.validateAgentKey(k);
+        h.post(() -> {
+          saveKey.setEnabled(true); saveKey.setText("Check & Save Agent Key");
+          if (!err.isEmpty()) { keyMsg.setText(err); keyMsg.setTextColor(RED); keyMsg.setVisibility(View.VISIBLE); return; }
+          Api.saveSecret(this, "agentkey", k);
+          try { NodeBridge.writeConfig(this, k, Api.secret(this, "geminikey"), null); } catch (Exception e) {}
+          keyMsg.setText("Agent key OK ✓ Saved. If the bot is ON, stop and start it once.");
+          keyMsg.setTextColor(GREEN); keyMsg.setVisibility(View.VISIBLE);
+        });
+      }).start();
+    });
+    add(content, keyCard, 14);
+    // Gemini key card
+    LinearLayout gemCard = card();
+    gemCard.addView(tv("Gemini AI Key", 19, INK, true));
+    add(gemCard, tv("Optional — used for WhatsApp AI help and voice notes.", 14, MUTED, false), 6);
+    EditText gem = input("Gemini API key (optional)",
+        InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+    add(gemCard, gem, 14);
+    Button saveGem = outlineBtn("Save Gemini Key", INK, BORDER);
+    add(gemCard, saveGem, 12);
+    saveGem.setOnClickListener(v -> {
+      if (gem.getText().length() > 8) {
+        Api.saveSecret(this, "geminikey", gem.getText().toString().trim());
+        toast("Saved");
+      } else toast("Paste the Gemini key first");
+    });
+    add(content, gemCard, 14);
+    // Agent Log card: WhatsApp/Node/Baileys status + logs, copy/share for support
+    LinearLayout logCard = card();
+    logCard.setPadding(dp(14), dp(10), dp(14), dp(10));
+    TextView logHead = tv("Agent Log  ▸", 15, INK, true);
+    logCard.addView(logHead);
+    LinearLayout logBody = new LinearLayout(this);
+    logBody.setOrientation(LinearLayout.VERTICAL);
+    logBody.setVisibility(View.GONE);
+    logCard.addView(logBody);
+    logHead.setOnClickListener(v -> {
+      boolean open = logBody.getVisibility() != View.VISIBLE;
+      logBody.setVisibility(open ? View.VISIBLE : View.GONE);
+      logHead.setText(open ? "Agent Log  ▾" : "Agent Log  ▸");
+    });
+    final TextView logView = tv(agentLogText(), 12, 0xFF374151, false);
+    logView.setTypeface(Typeface.MONOSPACE);
+    logView.setTextIsSelectable(true);
+    logView.setBackground(rounded(0xFFFFFBF2, 12, 1, BORDER));
+    logView.setPadding(dp(12), dp(10), dp(12), dp(10));
+    add(logBody, logView, 10);
+    Button copyLog = btn("Copy Log", ORANGE);
+    add(logBody, copyLog, 10);
+    copyLog.setOnClickListener(v -> {
+      ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+      cm.setPrimaryClip(ClipData.newPlainText("Android Agent Log", agentLogText()));
+      toast("Log copied");
+    });
+    Button shareLog = outlineBtn("Share Log", INK, BORDER);
+    add(logBody, shareLog, 8);
+    shareLog.setOnClickListener(v -> {
+      Intent i = new Intent(Intent.ACTION_SEND);
+      i.setType("text/plain");
+      i.putExtra(Intent.EXTRA_SUBJECT, "Android Agent Log");
+      i.putExtra(Intent.EXTRA_TEXT, agentLogText());
+      startActivity(Intent.createChooser(i, "Share Agent Log"));
+    });
+    Button refreshLog = outlineBtn("Refresh Log", INK, BORDER);
+    add(logBody, refreshLog, 8);
+    refreshLog.setOnClickListener(v -> logView.setText(agentLogText()));
+    add(content, logCard, 14);
+    // App update card (GitHub Releases)
+    LinearLayout upd = card();
+    upd.addView(tv("App Update", 19, INK, true));
+    String curVn = "";
+    try { curVn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) {}
+    add(upd, tv("Current version: v" + curVn + ". Updates come from GitHub (dskmadargachi/android-agent). "
+        + "Installing keeps your WhatsApp login and keys.", 14, MUTED, false), 6);
+    Button checkUpd = btn("Check for Update", ORANGE);
+    add(upd, checkUpd, 12);
+    TextView updMsg = tv("", 14, MUTED, false);
+    add(upd, updMsg, 10);
+    checkUpd.setOnClickListener(v -> checkForUpdate(checkUpd, updMsg));
+    add(content, upd, 14);
+    // More card
+    LinearLayout more = card();
+    more.addView(tv("More", 19, INK, true));
+    Button usb = outlineBtn("USB Printer Check (OTG)", INK, BORDER);
+    add(more, usb, 14);
+    usb.setOnClickListener(v -> {
+      UsbManager um = (UsbManager) getSystemService(USB_SERVICE);
+      toast(um.getDeviceList().isEmpty() ? "No USB device"
+          : "USB device: " + um.getDeviceList().size());
+    });
+    Button reset = outlineBtn("Change Agent Key / Reset", RED, 0xFFF3C6C0);
+    add(more, reset, 12);
+    reset.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Reset?")
+        .setMessage("This clears the saved keys and settings on this phone.")
+        .setPositiveButton("Reset", (d, w) -> { sp().edit().clear().apply(); setup(); })
+        .setNegativeButton("Cancel", null).show());
+    add(content, more, 14);
+    String vn = "";
+    try { vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) {}
+    TextView ver = tv("Android Agent v" + vn + " · Digital Seva Kendra\nPC primary, phone bot default OFF.",
+        13, MUTED, false);
+    ver.setGravity(Gravity.CENTER);
+    add(content, ver, 20);
+  }
+
+  // ================= GitHub update =================
+  int[] verParts(String v) {
+    String[] a = v.replaceAll("[^0-9.]", "").split("\\.");
+    int[] r = new int[Math.max(3, a.length)];
+    for (int i = 0; i < a.length; i++) try { r[i] = Integer.parseInt(a[i]); } catch (Exception e) {}
+    return r;
+  }
+  boolean newer(String latest, String cur) {
+    int[] a = verParts(latest), b = verParts(cur);
+    for (int i = 0; i < Math.max(a.length, b.length); i++) {
+      int x = i < a.length ? a[i] : 0, y = i < b.length ? b[i] : 0;
+      if (x != y) return x > y;
+    }
+    return false;
+  }
+  void checkForUpdate(Button btn, TextView msg) {
+    btn.setEnabled(false); btn.setText("Checking…"); msg.setText("Checking GitHub for the latest version…");
+    new Thread(() -> {
+      try {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(
+          "https://api.github.com/repos/dskmadargachi/android-agent/releases/latest").openConnection();
+        c.setRequestProperty("Accept", "application/vnd.github+json");
+        c.setRequestProperty("User-Agent", "AndroidAgent");
+        c.setConnectTimeout(15000); c.setReadTimeout(15000);
+        if (c.getResponseCode() != 200) throw new Exception("GitHub HTTP " + c.getResponseCode());
+        StringBuilder sb = new StringBuilder(); byte[] buf = new byte[8192]; int n;
+        InputStream in = c.getInputStream();
+        while ((n = in.read(buf)) > 0) sb.append(new String(buf, 0, n, "UTF-8"));
+        JSONObject rel = new JSONObject(sb.toString());
+        String tag = rel.optString("tag_name", "");
+        String cur = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        if (!newer(tag, cur)) {
+          h.post(() -> { btn.setEnabled(true); btn.setText("Check for Update");
+            msg.setText("You are on the latest version (v" + cur + ")."); });
+          return;
+        }
+        String url = ""; JSONArray assets = rel.optJSONArray("assets");
+        if (assets != null) for (int i = 0; i < assets.length(); i++) {
+          JSONObject a = assets.getJSONObject(i);
+          if (a.optString("name", "").endsWith(".apk")) { url = a.optString("browser_download_url", ""); break; }
+        }
+        if (url.isEmpty()) throw new Exception("No APK in release " + tag);
+        final String dl = url;
+        h.post(() -> new AlertDialog.Builder(this).setTitle("Update available: " + tag)
+          .setMessage("Download and install " + tag + "? Your WhatsApp login and keys stay.")
+          .setPositiveButton("Download & Install", (d, w) -> downloadUpdate(dl, btn, msg))
+          .setNegativeButton("Later", null).show());
+        h.post(() -> { btn.setEnabled(true); btn.setText("Check for Update"); msg.setText("Update available: " + tag); });
+      } catch (Exception e) {
+        h.post(() -> { btn.setEnabled(true); btn.setText("Check for Update");
+          msg.setText("Update check failed: " + e.getMessage()); });
+      }
+    }).start();
+  }
+  void downloadUpdate(String url, Button btn, TextView msg) {
+    btn.setEnabled(false); btn.setText("Downloading…"); msg.setText("Downloading update…");
+    new Thread(() -> {
+      try {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setInstanceFollowRedirects(true); c.setConnectTimeout(20000); c.setReadTimeout(60000);
+        File out = new File(getCacheDir(), "update.apk");
+        InputStream in = c.getInputStream(); FileOutputStream fos = new FileOutputStream(out);
+        byte[] buf = new byte[65536]; int n; long total = 0;
+        while ((n = in.read(buf)) > 0) { fos.write(buf, 0, n); total += n; }
+        fos.close(); in.close();
+        if (total < 1000000) throw new Exception("Download too small");
+        h.post(() -> {
+          btn.setEnabled(true); btn.setText("Check for Update"); msg.setText("Downloaded. Opening installer…");
+          Intent i = new Intent(Intent.ACTION_VIEW);
+          i.setDataAndType(Uri.parse("content://com.therajesh.agent.update/update.apk"),
+              "application/vnd.android.package-archive");
+          i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+          try { startActivity(i); } catch (Exception e) { toast("Allow install from this app, then try again"); }
+        });
+      } catch (Exception e) {
+        h.post(() -> { btn.setEnabled(true); btn.setText("Check for Update");
+          msg.setText("Download failed: " + e.getMessage()); });
+      }
+    }).start();
+  }
+}

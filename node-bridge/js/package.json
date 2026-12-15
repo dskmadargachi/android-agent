@@ -1,0 +1,1 @@
+{"dependencies":{"@whiskeysockets/baileys":"^7.2.2","pdf-lib":"^1.17.1","qrcode":"1.5.4"},"description":"WhatsApp bridge (Baileys) for Rajesh Android Agent, runs on embedded nodejs-mobile Node 18.20.4","engines":{"node":">=18.20.4"},"main":"main.js","name":"rajesh-android-wa-bridge","private":true,"version":"1.0.0"}

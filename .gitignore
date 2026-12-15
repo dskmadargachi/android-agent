@@ -1,0 +1,11 @@
+*.keystore
+*.apk
+*.idsig
+build/
+node-bridge/js/node_modules/
+app/src/main/jniLibs/
+app/src/main/assets/nodejs-project.zip
+app/src/main/assets/selfie_segmenter.tflite
+libs/*.jar
+config.json
+baileys-auth/
