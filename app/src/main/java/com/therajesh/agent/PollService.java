@@ -3,7 +3,7 @@ import android.app.*; import android.content.*; import android.os.*;
 import org.json.*; import android.graphics.*; import java.io.*; import java.util.*;
 public class PollService extends Service{
   Handler h=new Handler(Looper.getMainLooper()); boolean run=true; boolean looping=false;
-  // Auto coordination (v2.18): presence check ~every 20 s (every 4th 5 s loop).
+  // Auto coordination (v2.18, v2.20): presence check ~every 45 s (every 9th 5 s loop).
   int loopCount=0; int offlineStreak=0; long lastCoordErrLog=0;
   final java.util.concurrent.atomic.AtomicBoolean presenceBusy=new java.util.concurrent.atomic.AtomicBoolean(false);
   static final java.util.Set<String> PP_INFLIGHT=java.util.Collections.synchronizedSet(new HashSet<String>());
@@ -42,7 +42,7 @@ public class PollService extends Service{
     return b.setContentTitle("Android Agent"+(paused?" · PAUSED":"")).setContentText(t).setSmallIcon(android.R.drawable.ic_dialog_info).setContentIntent(p).setOngoing(true).build();
   }
   void loop(){ if(!run)return;
-    final boolean doPresence=(++loopCount%4==1);
+    final boolean doPresence=(++loopCount%9==1);
     new Thread(()->{ try{
       if(doPresence)presenceCheck();
       try{ExternalFiles.sweepIncoming(this);}catch(Exception e){}
@@ -128,10 +128,10 @@ public class PollService extends Service{
     h.postDelayed(this::loop,5000);
   }
 
-  // Auto coordination: POST agent/presence ~every 20 s. PC online (Windows
+  // Auto coordination: POST agent/presence ~every 45 s. PC online (Windows
   // heartbeat <60 s + bot on, decided server-side) -> phone bot standby.
   // PC offline on 2 consecutive readings -> phone bot starts (takeover
-  // ~80-100 s after PC off: 60 s server window + streak; anti-flap).
+  // ~105-150 s after PC off: 60 s server window + streak; anti-flap).
   // Old server (404) / any error: change nothing, streak unchanged.
   void presenceCheck(){
     if(!presenceBusy.compareAndSet(false,true))return;
