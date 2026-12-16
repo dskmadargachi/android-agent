@@ -18,7 +18,9 @@ mkdir -p "$OLDPWD/app/src/main/jniLibs/arm64-v8a"
 cp jni/arm64-v8a/libtensorflowlite_jni.so "$OLDPWD/app/src/main/jniLibs/arm64-v8a/"
 unzip -q -o tflite-api.aar -d api && cp api/classes.jar "$OLDPWD/libs/tensorflow-lite-api.jar"
 cd "$OLDPWD"
-# Selfie segmentation model
-curl -sL -o app/src/main/assets/selfie_segmenter.tflite \
-  https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite
+# U2NetP background-removal model (standard TFLite ops; MediaPipe selfie
+# segmenter needs its Convolution2DTransposeBias custom op, absent in plain TFLite)
+curl -sL -o app/src/main/assets/u2netp.tflite \
+  https://huggingface.co/abhimanyu666/u2nettflite/resolve/main/u2netp.tflite
+echo "558136589a47e97f53944ac3f65ba56f4efb5f6bae8e92b573e7c463d20fdb58  app/src/main/assets/u2netp.tflite" | sha256sum -c -
 ls -lh app/src/main/assets/ app/src/main/jniLibs/arm64-v8a/ libs/
