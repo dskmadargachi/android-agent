@@ -208,7 +208,9 @@ public class MainActivity extends Activity {
   Button smallBtn(String s, int bg, int fg) {
     Button b = btn(s, bg);
     b.setTextColor(fg); b.setTextSize(14);
-    b.setMinHeight(dp(40)); b.setPadding(dp(14), dp(8), dp(14), dp(8));
+    b.setMinHeight(dp(40)); b.setMinWidth(0); b.setMinimumWidth(0);
+    b.setSingleLine(true); b.setEllipsize(TextUtils.TruncateAt.END);
+    b.setPadding(dp(14), dp(8), dp(14), dp(8));
     styleBtn(b, bg, fg);
     b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22FF5A1F),
         pressable(bg, 999, bg == CARD ? BORDER : 0, bg == CARD ? 1 : 0), null));
@@ -307,12 +309,12 @@ public class MainActivity extends Activity {
     // Bottom nav (Design B): floating white pill bar, orange selected pill.
     navWrap = new LinearLayout(this);
     navWrap.setOrientation(LinearLayout.VERTICAL);
-    navWrap.setPadding(dp(16), dp(6), dp(16), dp(12));
+    navWrap.setPadding(dp(12), dp(6), dp(12), dp(12));
     navWrap.setBackgroundColor(0x00000000);
     navBar = new LinearLayout(this);
     navBar.setOrientation(LinearLayout.HORIZONTAL);
     navBar.setBackground(rounded(CARD, 32, BORDER, 1)); navBar.setElevation(dp(8));
-    navBar.setPadding(dp(8), dp(8), dp(8), dp(8));
+    navBar.setPadding(dp(6), dp(8), dp(6), dp(8));
     navWrap.addView(navBar, new LinearLayout.LayoutParams(-1, -2));
     shell.addView(navWrap, new LinearLayout.LayoutParams(-1, -2));
     setContentView(shell);
@@ -348,6 +350,7 @@ public class MainActivity extends Activity {
       ip.gravity = Gravity.CENTER;
       circle.addView(icon, ip);
       TextView lab = tv(d[1], 10, sel ? INK : MUTED, sel);
+      lab.setLetterSpacing(-0.02f); lab.setIncludeFontPadding(false);
       lab.setGravity(Gravity.CENTER); lab.setSingleLine(true);
       lab.setEllipsize(TextUtils.TruncateAt.END);
       LinearLayout.LayoutParams cp2 = new LinearLayout.LayoutParams(dp(40), dp(40));
@@ -574,13 +577,14 @@ public class MainActivity extends Activity {
     LinearLayout t = new LinearLayout(this);
     t.setOrientation(LinearLayout.VERTICAL);
     t.setBackground(gradDiag(0xFFFFE9DD, CARD, 18));
-    t.setPadding(dp(12), dp(11), dp(12), dp(11));
+    t.setPadding(dp(10), dp(11), dp(10), dp(11));
     t.setMinimumHeight(dp(72));
     TextView v = tv(value, 20, INK, true);
     v.setSingleLine(true); v.setEllipsize(TextUtils.TruncateAt.END);
     t.addView(v);
     TextView l = tv(label, 11, MUTED, false);
-    l.setSingleLine(true);
+    l.setTextSize(10.5f); l.setLetterSpacing(-0.01f);
+    l.setSingleLine(true); l.setEllipsize(TextUtils.TruncateAt.END);
     t.addView(l, lp(-1, -2, 1));
     t.setTag(v);
     return t;
@@ -627,7 +631,7 @@ public class MainActivity extends Activity {
     // Auto Coordination card (preview B toggle row)
     LinearLayout coord = card();
     LinearLayout cr = row();
-    cr.addView(iconTile(R.drawable.ic_refresh, PEACH, ORANGE, 52, 27));
+    cr.addView(iconTile(R.drawable.ic_sync, PEACH, ORANGE, 52, 27));
     LinearLayout ccol = new LinearLayout(this);
     ccol.setOrientation(LinearLayout.VERTICAL);
     LinearLayout.LayoutParams ccp = new LinearLayout.LayoutParams(0, -2, 1);
@@ -674,7 +678,7 @@ public class MainActivity extends Activity {
     stats.addView(s1, new LinearLayout.LayoutParams(0, -2, 1));
     LinearLayout.LayoutParams sp2 = new LinearLayout.LayoutParams(0, -2, 1);
     sp2.leftMargin = dp(10); stats.addView(s2, sp2);
-    LinearLayout.LayoutParams sp3 = new LinearLayout.LayoutParams(0, -2, 1.15f);
+    LinearLayout.LayoutParams sp3 = new LinearLayout.LayoutParams(0, -2, 1);
     sp3.leftMargin = dp(10); stats.addView(s3, sp3);
     hero.addView(stats, lp(-1, -2, 14));
     LinearLayout hFoot = row();
@@ -1256,7 +1260,7 @@ public class MainActivity extends Activity {
     LinearLayout coordTile = new LinearLayout(this);
     coordTile.setGravity(Gravity.CENTER);
     coordTile.setBackground(gradDiag(0xFFFFE4D6, 0xFFFFF1EA, 17));
-    coordTile.addView(icon(R.drawable.ic_refresh, ORANGE, 25),
+    coordTile.addView(icon(R.drawable.ic_sync, ORANGE, 25),
         new LinearLayout.LayoutParams(dp(25), dp(25)));
     cr.addView(coordTile, new LinearLayout.LayoutParams(dp(52), dp(52)));
     LinearLayout ccol = new LinearLayout(this);
