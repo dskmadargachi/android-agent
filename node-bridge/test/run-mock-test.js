@@ -1,7 +1,7 @@
 'use strict';
 /* Mock end-to-end test for ../js/main.js - no real WhatsApp, no real website.
  * A stub Baileys emits qr/ready/customer messages; a local HTTP server plays
- * therajesh.shop (/api/agent/wa/status|incoming|outbox|ack|wait).
+ * rajeshshop.in (/api/agent/wa/status|incoming|outbox|ack|wait).
  * Run:  node test/run-mock-test.js     (use Node 18.20.4 to match Android)
  * Asserts: status heartbeat with QR, incoming multipart + replies (incl. plain
  * UPI QR image for a payment card), voice-note fallback, password-PDF ask/unlock,

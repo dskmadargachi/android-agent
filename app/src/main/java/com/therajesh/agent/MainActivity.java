@@ -306,6 +306,7 @@ public class MainActivity extends Activity {
     navWrap.addView(navBar, new LinearLayout.LayoutParams(-1, -2));
     shell.addView(navWrap, new LinearLayout.LayoutParams(-1, -2));
     setContentView(shell);
+    Api.migrateSiteSettings(this);   // v2.21: therajesh.shop -> rajeshshop.in in stored settings (login/keys kept)
     if (Api.secret(this, "agentkey") == null) setup(); else pinGate();
   }
   protected void onDestroy() { h.removeCallbacksAndMessages(null); super.onDestroy(); }
@@ -418,7 +419,7 @@ public class MainActivity extends Activity {
   // ================= setup / PIN =================
   void setup() {
     showScreen(false);
-    header("Android Agent", "Digital Seva Kendra · therajesh.shop");
+    header("Android Agent", "Digital Seva Kendra · rajeshshop.in");
     LinearLayout c = card();
     c.addView(tv("Set up this phone", 20, INK, true));
     add(c, tv("Paste the AGENT_KEY from the PC config.env. "
@@ -461,7 +462,7 @@ public class MainActivity extends Activity {
     String pin = Api.secret(this, "pin");
     if (pin == null) { home(); return; }
     showScreen(false);
-    header("Android Agent", "Digital Seva Kendra · therajesh.shop");
+    header("Android Agent", "Digital Seva Kendra · rajeshshop.in");
     LinearLayout c = card();
     c.addView(tv("Enter PIN", 20, INK, true));
     EditText e = input("PIN",
@@ -1115,7 +1116,7 @@ public class MainActivity extends Activity {
     Button web = btn("Open Website Counter", ORANGE);
     add(content, web, 18);
     web.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW,
-        Uri.parse("https://therajesh.shop/counter.html"))));
+        Uri.parse(Api.SITE + "/counter.html"))));
     new Thread(() -> {
       try {
         JSONObject st = new JSONObject(Api.get(this, "admin/stats"));
@@ -1985,15 +1986,15 @@ public class MainActivity extends Activity {
       + "#p2pBadge{display:inline-block;padding:8px 14px;border-radius:999px;font-weight:700}</style></head><body>"
       + "<div id='p2pBadge'>P2P Receiver: Connecting…</div><div id='log'></div>"
       + "<script>window.__P2P_AUTH__=function(){return {'x-agent-key':" + JSONObject.quote(key == null ? "" : key) + "}};</script>"
-      + "<script src='https://therajesh.shop/p2p.js'></script>"
-      + "<script src='https://therajesh.shop/p2p-counter.js'></script>"
+      + "<script src='" + Api.SITE + "/p2p.js'></script>"
+      + "<script src='" + Api.SITE + "/p2p-counter.js'></script>"
       + "<script>var seen={};setInterval(function(){try{AndroidP2P.status(P2PCounter.status());"
       + "P2PCounter.orders().forEach(function(o){if(seen[o.id])return;seen[o.id]=1;"
       + "AndroidP2P.order('#'+(o.token||o.id)+' Rs '+(o.amount||'')+' '+(o.status||''));"
       + "(o.files||[]).forEach(function(f){var b=P2PCounter.blob(f.id);if(!b)return;"
       + "var r=new FileReader();r.onload=function(){AndroidP2P.file(f.name||'file',String(r.result).split(',')[1]||'')};r.readAsDataURL(b)});});"
       + "}catch(e){}},3000);</script></body></html>";
-    p2pView.loadDataWithBaseURL("https://therajesh.shop/", html, "text/html", "UTF-8", null);
+    p2pView.loadDataWithBaseURL(Api.SITE + "/", html, "text/html", "UTF-8", null);
     c.addView(p2pView, lp(-1, -2, 14));
     add(content, c, 14);
   }

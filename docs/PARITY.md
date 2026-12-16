@@ -14,7 +14,7 @@ with native code/libraries, no worker change · **not-feasible** = cannot reach 
 Android alone (reason given; usually needs the shop PC or a worker change).
 
 > Current Android `Api.java` limitation that gates almost everything below: it only does
-> `GET`, or `POST` with a fixed `{}` body, header `x-agent-key`, base `https://therajesh.shop/api/`.
+> `GET`, or `POST` with a fixed `{}` body, header `x-agent-key`, base `https://rajeshshop.in/api/`.
 > There is no JSON-body POST, no multipart upload, no query-string helper, no long-poll timeout
 > handling. Extending it (body bytes + content-type + timeout) is step 0 for parity.
 
@@ -92,7 +92,7 @@ serves `counter.html` with the agent key injected and hosts the P2P receiver pag
 | Visitors | **add-via-api** (`admin/visitors`) |
 | Suggestions list, mark read, delete | **add-via-api** (`admin/suggestions`, `admin/suggestions/{id}/read|delete`) |
 | Remove ALL orders (danger zone) | **add-via-api** (`admin/clear`) — keep behind strong confirm |
-| Open web counter (passport/ID/scanner studio) | **add-native** (Custom Tab / WebView to `https://therajesh.shop/counter`; login is Google/PIN or `#key=` fragment — do not put the agent key in a shareable URL) |
+| Open web counter (passport/ID/scanner studio) | **add-native** (Custom Tab / WebView to `https://rajeshshop.in/counter`; login is Google/PIN or `#key=` fragment — do not put the agent key in a shareable URL) |
 | Localhost counter bridge / key injection | **not-feasible / not needed**: that exists so the PC web page can call admin APIs without exposing the key; Android calls the APIs directly with `x-agent-key`. |
 
 ### 1.3 Settings (Printers & Rules + connection)
@@ -114,7 +114,7 @@ Python, rembg, LibreOffice, PyMuPDF, OpenCV).
 | Feature | Android |
 |---|---|
 | Agent key entry, encrypted storage (Android Keystore), optional app PIN, change key | **already** |
-| Site URL setting | **add-native** (currently hard-coded `https://therajesh.shop/api/`) |
+| Site URL setting | **add-native** (currently hard-coded `https://rajeshshop.in/api/`) |
 | Gemini key setting | **add-native** storage, but only useful if the WA/TG bridge moves (see 1.5/1.6); no worker endpoint accepts it |
 | Server flags `autoprint`/`wabot`/`keepfiles` | **add-via-api** (`admin/settings`) |
 | Printer profiles per role + fallback routing | **add-native** partially: Android cannot silently select a printer/driver profile per job; the system print screen chooses. App can remember a preferred printer name only where the print service exposes it. True profile parity = **not-feasible** without direct IPP/USB printing. |
@@ -287,7 +287,7 @@ activity + bot logs; Sync now.
 
 ## 2. Exact API usable with `x-agent-key`
 
-Base: `https://therajesh.shop/api/` (Android `Api.BASE`). Auth: header `x-agent-key: <AGENT_KEY>`
+Base: `https://rajeshshop.in/api/` (Android `Api.BASE`). Auth: header `x-agent-key: <AGENT_KEY>`
 on every call below. Worker routing: `admin/*` accepts the agent key via `roleOf`
 (`{role:'agent', email:'print-agent'}`) **or** an admin session; `agent/*` accepts **only**
 `x-agent-key`. Bad/missing key → `401 {error}` (`'Please sign in with Google'` for `admin/*`,
@@ -443,7 +443,7 @@ Both GET and POST (route has no method check; non-POST just reads) return:
   "vapidConfigured": bool }
 ```
 #### `POST admin/notify` — JSON `{ "title": "≤90 chars", "body": "≤240 chars", "link": "/…" }`
-`link` optional; kept only if `https://therajesh.shop…` or site-relative `/…`, else blanked.
+`link` optional; kept only if `https://rajeshshop.in…` or site-relative `/…`, else blanked.
 → `{ok:true, id, subscribers, vapidConfigured, push:"sending"|"not-configured"}`;
 missing title/body → `400 {error:'Title and message are required'}`.
 #### `POST admin/notify/clear` — no body → `{ok:true}` (deletes all announcements)

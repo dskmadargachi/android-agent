@@ -11,6 +11,7 @@ public class BootReceiver extends BroadcastReceiver {
     if (!Intent.ACTION_BOOT_COMPLETED.equals(a)
         && !"android.intent.action.QUICKBOOT_POWERON".equals(a)
         && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(a)) return;
+    Api.migrateSiteSettings(c);   // v2.21 domain move (login/keys kept)
     SharedPreferences sp = c.getSharedPreferences("agent", Context.MODE_PRIVATE);
     if (sp.getString("agentkey", null) == null) return;   // not set up yet
     try {

@@ -111,16 +111,34 @@ public class NodeBridge {
       if (f.exists()) old = new JSONObject(readFile(f));
     } catch (Exception ignored) {}
     JSONObject j = new JSONObject();
-    j.put("siteUrl", "https://therajesh.shop");
+    j.put("siteUrl", Api.SITE);   // v2.21: rajeshshop.in (old config siteUrl is replaced, keys kept below)
     String key = agentKey == null ? "" : agentKey.trim();
     if (key.isEmpty() && old != null) key = old.optString("agentKey", "");
     String gem = geminiApiKey == null ? "" : geminiApiKey.trim();
     if (gem.isEmpty() && old != null) gem = old.optString("geminiApiKey", "");
     j.put("agentKey", key);
     j.put("geminiApiKey", gem);
-    if (shop != null) j.put("shop", shop);
-    else if (old != null && old.has("shop")) j.put("shop", old.get("shop"));
+    if (shop != null) j.put("shop", migrateJson(shop));
+    else if (old != null && old.has("shop")) j.put("shop", migrateJson(old.get("shop")));
     writeAtomic(new File(bridgeDir(c), "config.json"), j.toString());
+  }
+
+  // v2.21: old config.json may carry therajesh.shop in shop templates;
+  // rewrite only the domain, keep keys/login/shop settings untouched.
+  static Object migrateJson(Object v) throws Exception {
+    if (v instanceof String) return Api.migrateText((String) v);
+    if (v instanceof JSONObject) {
+      JSONObject in = (JSONObject) v, out = new JSONObject();
+      java.util.Iterator<String> it = in.keys();
+      while (it.hasNext()) { String k = it.next(); out.put(k, migrateJson(in.get(k))); }
+      return out;
+    }
+    if (v instanceof org.json.JSONArray) {
+      org.json.JSONArray in = (org.json.JSONArray) v, out = new org.json.JSONArray();
+      for (int i = 0; i < in.length(); i++) out.put(migrateJson(in.get(i)));
+      return out;
+    }
+    return v;
   }
 
   /** Latest JS status: {state, qr, number, error, stage, logTail, diag,

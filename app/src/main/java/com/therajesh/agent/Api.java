@@ -3,7 +3,38 @@ import android.content.Context; import android.content.SharedPreferences; import
 import java.io.*; import java.net.*; import java.security.KeyStore; import javax.crypto.*; import javax.crypto.spec.GCMParameterSpec;
 import android.security.keystore.*;
 public class Api {
-  public static final String BASE="https://therajesh.shop/api/";
+  public static final String SITE="https://rajeshshop.in";
+  public static final String BASE=SITE+"/api/";
+  // v2.21 domain move: therajesh.shop -> rajeshshop.in. Stored settings
+  // (SharedPreferences / node-bridge config.json) from older versions may
+  // still carry the old domain; migrate only that substring so the saved
+  // login, PIN, Agent Key and Gemini key stay exactly as they are.
+  public static String migrateText(String s){
+    if(s==null)return null;
+    return s.replace("www.therajesh.shop","rajeshshop.in")
+            .replace("therajesh.shop","rajeshshop.in")
+            .replace("WWW.THERAJESH.SHOP","RAJESHSHOP.IN")
+            .replace("THERAJESH.SHOP","RAJESHSHOP.IN");
+  }
+  public static void migrateSiteSettings(Context c){
+    try{
+      SharedPreferences p=sp(c);
+      SharedPreferences.Editor ed=null;
+      for(java.util.Map.Entry<String,?> e:p.getAll().entrySet()){
+        Object v=e.getValue();
+        if(v instanceof String){
+          String m=migrateText((String)v);
+          if(!m.equals(v)){ if(ed==null)ed=p.edit(); ed.putString(e.getKey(),m); }
+        }else if(v instanceof java.util.Set){
+          java.util.Set<String> out=new java.util.HashSet<String>(); boolean changed=false;
+          for(Object o:(java.util.Set<?>)v){ String m=migrateText(String.valueOf(o));
+            if(!m.equals(o))changed=true; out.add(m); }
+          if(changed){ if(ed==null)ed=p.edit(); ed.putStringSet(e.getKey(),out); }
+        }
+      }
+      if(ed!=null)ed.commit();
+    }catch(Exception ignored){}
+  }
   static SharedPreferences sp(Context c){return c.getSharedPreferences("agent",Context.MODE_PRIVATE);}
   private static SecretKey key()throws Exception{
     KeyStore ks=KeyStore.getInstance("AndroidKeyStore"); ks.load(null);
@@ -44,7 +75,7 @@ public class Api {
       if(code>=200&&code<300)return "";
       if(code==401||code==403)return "AGENT_KEY is WRONG - website rejected it. On the PC open config.env and copy only the value after AGENT_KEY= (not the whole line), then paste again.";
       return "Website check failed (HTTP "+code+"). Check internet and try again.";
-    }catch(Exception e){return "Could not reach therajesh.shop to check the key ("+e.getMessage()+"). Check internet and try again.";}
+    }catch(Exception e){return "Could not reach rajeshshop.in to check the key ("+e.getMessage()+"). Check internet and try again.";}
   }
   public static byte[] req(Context c,String method,String path)throws Exception{
     HttpURLConnection h=(HttpURLConnection)new URL(BASE+path).openConnection();

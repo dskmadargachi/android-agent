@@ -10,6 +10,7 @@ public class PollService extends Service{
   PowerManager.WakeLock wake; android.net.wifi.WifiManager.WifiLock wifi;
   public IBinder onBind(Intent i){return null;}
   public int onStartCommand(Intent i,int f,int id){
+    Api.migrateSiteSettings(this);   // v2.21 domain move (login/keys kept)
     if(i!=null&&"toggle_pause".equals(i.getAction())){
       boolean p=getSharedPreferences("agent",0).getBoolean("paused",false);
       getSharedPreferences("agent",0).edit().putBoolean("paused",!p).apply();

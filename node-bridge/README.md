@@ -4,12 +4,12 @@ Runs the shop WhatsApp bot **inside the Android APK** — no Termux, no PC.
 Embedded Node is [nodejs-mobile](https://github.com/nodejs-mobile/nodejs-mobile)
 **v18.20.4** (latest release, Oct 2024; Node 18, not 20+), Baileys is
 **7.0.2** (same as Windows Agent v2.28). Bot/order logic stays server-side in
-the therajesh.shop worker, exactly like the PC agent: this bridge only moves
-messages/files between WhatsApp and `https://therajesh.shop/api/agent/wa/*`,
+the rajeshshop.in worker, exactly like the PC agent: this bridge only moves
+messages/files between WhatsApp and `https://rajeshshop.in/api/agent/wa/*`,
 plus Gemini text/voice help (same prompt/rules as PC).
 
 ```
-WhatsApp ⇄ Baileys (js/wa-baileys.js) ⇄ js/main.js ⇄ therajesh.shop worker
+WhatsApp ⇄ Baileys (js/wa-baileys.js) ⇄ js/main.js ⇄ rajeshshop.in worker
                     embedded Node 18.20.4 (libnode.so, JNI bridge)
 Java: NodeService (":node" process, foreground) → NodeBridge.start()
       filesDir/node-bridge/{config.json,status.json,qr.txt,qr.png,control.json,bridge.log,baileys-auth/}
