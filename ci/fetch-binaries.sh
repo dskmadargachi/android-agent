@@ -4,11 +4,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export ANDROID_TOOLS="${RUNNER_TEMP:-/tmp}/android-tools"; mkdir -p "$ANDROID_TOOLS"
 # Native libs: libnode.so (nodejs-mobile) + libnodebridge.so (compiled) + libc++_shared
-./node-bridge/build-native.sh
+# NOTE: invoke via bash, not ./script — files pushed through the GitHub connector
+# lose their executable bit (mode 100644), so ./script fails in CI with
+# "Permission denied" (exit 126).
+bash ./node-bridge/build-native.sh
 # WhatsApp bridge JS bundle
 (cd node-bridge/js && npm install --legacy-peer-deps --ignore-scripts --omit=dev)
-./node-bridge/prune-node-modules.sh
-./node-bridge/pack-assets.sh
+bash ./node-bridge/prune-node-modules.sh
+bash ./node-bridge/pack-assets.sh
 # TensorFlow Lite (background removal)
 mkdir -p libs /tmp/tflite && cd /tmp/tflite
 curl -sL -o tflite.aar https://repo1.maven.org/maven2/org/tensorflow/tensorflow-lite/2.14.0/tensorflow-lite-2.14.0.aar
