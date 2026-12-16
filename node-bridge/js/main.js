@@ -590,7 +590,7 @@ async function postStatus(state, qr) {
   writeStatusFile();
   if (!CFG.key) return;
   const send = async () => {
-    const r = await api('POST', 'agent/wa/status', { json: { state, qr: state === 'qr' ? lastQr : '', number: waNumber, printer: 'android' }, timeout: 10000 });
+    const r = await api('POST', 'agent/wa/status', { json: { state, qr: state === 'qr' ? lastQr : '', number: waNumber, printer: 'android', agent: 'android', bot_on: true }, timeout: 10000 });
     if (!r.ok) throw new Error('website HTTP ' + r.status);
     await handleRestartCommand(await r.json().catch(() => null));
   };

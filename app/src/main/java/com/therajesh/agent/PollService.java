@@ -3,6 +3,9 @@ import android.app.*; import android.content.*; import android.os.*;
 import org.json.*; import android.graphics.*; import java.io.*; import java.util.*;
 public class PollService extends Service{
   Handler h=new Handler(Looper.getMainLooper()); boolean run=true; boolean looping=false;
+  // Auto coordination (v2.18): presence check ~every 20 s (every 4th 5 s loop).
+  int loopCount=0; int offlineStreak=0; long lastCoordErrLog=0;
+  final java.util.concurrent.atomic.AtomicBoolean presenceBusy=new java.util.concurrent.atomic.AtomicBoolean(false);
   static final java.util.Set<String> PP_INFLIGHT=java.util.Collections.synchronizedSet(new HashSet<String>());
   PowerManager.WakeLock wake; android.net.wifi.WifiManager.WifiLock wifi;
   public IBinder onBind(Intent i){return null;}
@@ -39,7 +42,9 @@ public class PollService extends Service{
     return b.setContentTitle("Android Agent"+(paused?" · PAUSED":"")).setContentText(t).setSmallIcon(android.R.drawable.ic_dialog_info).setContentIntent(p).setOngoing(true).build();
   }
   void loop(){ if(!run)return;
+    final boolean doPresence=(++loopCount%4==1);
     new Thread(()->{ try{
+      if(doPresence)presenceCheck();
       try{ExternalFiles.sweepIncoming(this);}catch(Exception e){}
       JSONArray o=new JSONObject(Api.get(this,"admin/orders")).getJSONArray("orders");
       int active=0; String first="";
@@ -121,6 +126,73 @@ public class PollService extends Service{
       }catch(Exception e){}
     }catch(Exception e){} }).start();
     h.postDelayed(this::loop,5000);
+  }
+
+  // Auto coordination: POST agent/presence ~every 20 s. PC online (Windows
+  // heartbeat <60 s + bot on, decided server-side) -> phone bot standby.
+  // PC offline on 2 consecutive readings -> phone bot starts (takeover
+  // ~80-100 s after PC off: 60 s server window + streak; anti-flap).
+  // Old server (404) / any error: change nothing, streak unchanged.
+  void presenceCheck(){
+    if(!presenceBusy.compareAndSet(false,true))return;
+    try{
+      String key=Api.normalizeKey(Api.secret(this,"agentkey"));
+      if(key.isEmpty())return;
+      SharedPreferences sp=getSharedPreferences("agent",0);
+      boolean waOn=sp.getBoolean("wa_on",false);
+      JSONObject wst=NodeBridge.readStatus(this);
+      String waState=!waOn?"off":(wst!=null?wst.optString("state",""):"");
+      if(waState.isEmpty())waState="on";
+      String ver="2.18";
+      try{ver=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){}
+      JSONObject body=new JSONObject();
+      body.put("agent","android"); body.put("bot_on",waOn);
+      body.put("wa_state",waState); body.put("version",ver);
+      JSONObject r=new JSONObject(Api.postJson(this,"agent/presence",body.toString()));
+      if(!r.optBoolean("ok"))throw new Exception("presence not ok");
+      boolean pcOnline=r.optBoolean("pc_online",false);
+      boolean auto=sp.getBoolean("auto_coord",true);
+      String coordState=!auto?"Auto OFF \u2014 manual control"
+        :pcOnline?"PC online \u2014 phone bot standby (auto)"
+        :waOn?"PC offline \u2014 phone bot active (auto)"
+        :"PC offline \u2014 phone bot starting (auto)";
+      sp.edit().putBoolean("pc_online",pcOnline)
+        .putLong("coord_last",System.currentTimeMillis())
+        .putString("coord_state",coordState).apply();
+      if(pcOnline)offlineStreak=0;
+      if(!auto){offlineStreak=0;return;}
+      if(pcOnline&&waOn){
+        sp.edit().putBoolean("wa_on",false).commit();
+        try{NodeBridge.writeConfig(this,Api.secret(this,"agentkey"),Api.secret(this,"geminikey"),null);}catch(Exception e){}
+        NodeBridge.sendControl(this,"wa-off",null);
+        NodeBridge.appendBridgeLog(this,"auto-coord: PC online -> phone bot standby");
+        NotificationManager nm=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);
+        nm.notify(5,note("PC online \u2014 phone bot standby"));
+      }else if(!pcOnline&&!waOn){
+        if(++offlineStreak>=2){
+          offlineStreak=0;
+          NodeBridge.clearStaleStopControl(this);
+          sp.edit().putBoolean("wa_on",true).commit();
+          try{NodeBridge.writeConfig(this,Api.secret(this,"agentkey"),Api.secret(this,"geminikey"),null);}catch(Exception e){}
+          try{
+            Intent ns=new Intent(this,NodeService.class);
+            if(Build.VERSION.SDK_INT>=26)startForegroundService(ns); else startService(ns);
+          }catch(Throwable e){
+            // FGS start may be restricted from background on some Android
+            // versions; Node config watcher still starts WhatsApp if Node
+            // is already running, and opening the app starts NodeService.
+            NodeBridge.appendBridgeLog(this,"auto-coord: NodeService start failed: "+e);
+          }
+          NodeBridge.appendBridgeLog(this,"auto-coord: PC offline -> phone bot starting");
+          NotificationManager nm=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);
+          nm.notify(5,note("PC offline \u2014 phone bot starting"));
+        }
+      }
+    }catch(Exception e){
+      long now=System.currentTimeMillis();
+      if(now-lastCoordErrLog>300000){lastCoordErrLog=now;
+        NodeBridge.appendBridgeLog(this,"auto-coord: presence check failed ("+e.getMessage()+") - no change");}
+    }finally{presenceBusy.set(false);}
   }
   public void onTaskRemoved(Intent root){
     try{Intent i=new Intent(this,PollService.class);

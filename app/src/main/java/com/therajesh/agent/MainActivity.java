@@ -27,6 +27,7 @@ public class MainActivity extends Activity {
   TextView waPairCode, waPairMsg;
   LinearLayout waTile, waErrorCard, waRestartRow, waPairSection;
   Switch waSwitch; Button waStartBtn; ImageView waQr; EditText waPhone;
+  Switch coordSwitch; TextView coordStatus; boolean coordGuard = false;
   boolean waGuard = false; String lastQrKey = ""; Button batteryBtn; TextView batteryText; int loadSeq = 0;
   Handler h = new Handler(Looper.getMainLooper());
   JSONArray orders = new JSONArray();
@@ -1066,12 +1067,50 @@ public class MainActivity extends Activity {
     r.addView(waSwitch);
     bot.addView(r);
     bot.setPadding(dp(14), dp(12), dp(14), dp(12));
-    add(bot, tv("Turn ON only when the shop PC is OFF.", 13, MUTED, false), 8);
+    add(bot, tv("With Auto Coordination ON, you do not need to touch this switch.", 13, MUTED, false), 8);
     add(content, bot, 12);
     waSwitch.setOnCheckedChangeListener((v, checked) -> {
       if (waGuard) return;
       if (checked) { setWaSwitch(false); confirmStartWa(); }
       else stopWa();
+    });
+
+    // Auto Coordination card: PC online -> phone standby, PC offline -> auto start
+    LinearLayout coord = card();
+    coord.setPadding(dp(14), dp(12), dp(14), dp(12));
+    LinearLayout cr = row();
+    LinearLayout coordTile = new LinearLayout(this);
+    coordTile.setGravity(Gravity.CENTER);
+    coordTile.setBackground(rounded(PEACH, 14, 0, 0));
+    coordTile.addView(icon(R.drawable.ic_refresh, ORANGE, 25),
+        new LinearLayout.LayoutParams(dp(25), dp(25)));
+    cr.addView(coordTile, new LinearLayout.LayoutParams(dp(44), dp(44)));
+    LinearLayout ccol = new LinearLayout(this);
+    ccol.setOrientation(LinearLayout.VERTICAL);
+    LinearLayout.LayoutParams ccp = new LinearLayout.LayoutParams(0, -2, 1);
+    ccp.leftMargin = dp(12);
+    ccol.addView(tv("Auto Coordination", 17, INK, true));
+    coordStatus = tv("", 14, GREEN, true);
+    ccol.addView(coordStatus, lp(-1, -2, 2));
+    cr.addView(ccol, ccp);
+    coordSwitch = new Switch(this);
+    coordSwitch.setShowText(false);
+    coordSwitch.setChecked(sp().getBoolean("auto_coord", true));
+    coordSwitch.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+    coordSwitch.setTrackTintList(new ColorStateList(
+        new int[][]{{android.R.attr.state_checked}, {}},
+        new int[]{GREEN, 0xFFD8D2CC}));
+    cr.addView(coordSwitch);
+    coord.addView(cr);
+    add(coord, tv("Phone bot stays standby while the PC bot is ON, and starts "
+        + "by itself about 1\u20132 minutes after the PC goes offline. "
+        + "Manual Start/Stop turns this OFF.", 13, MUTED, false), 8);
+    add(content, coord, 10);
+    coordSwitch.setOnCheckedChangeListener((v, checked) -> {
+      if (coordGuard) return;
+      sp().edit().putBoolean("auto_coord", checked).commit();
+      toast(checked ? "Auto coordination ON" : "Auto coordination OFF (manual)");
+      updateWa();
     });
     // Big start/stop button (preview)
     waStartBtn = btn(on ? "Stop WhatsApp Bot" : "Start WhatsApp Bot", on ? RED : GREEN);
@@ -1194,22 +1233,29 @@ public class MainActivity extends Activity {
   void confirmStartWa() {
     new AlertDialog.Builder(this)
         .setTitle("Is the PC bot OFF?")
-        .setMessage("Do not turn the phone bot ON while the shop PC is ON — "
-            + "both on the same number can disconnect WhatsApp. "
-            + "Tap Start only when the PC is OFF.")
+        .setMessage("Auto Coordination already starts the phone bot by itself "
+
+            + "when the PC goes offline, and keeps it standby while the PC is ON. "
+
+            + "Manual start turns Auto Coordination OFF. "
+
+            + "Do not turn the phone bot ON while the shop PC is ON — "
+
+            + "both on the same number can disconnect WhatsApp.")
         .setPositiveButton("PC is OFF, Start", (d, w) -> startWa())
         .setNegativeButton("Cancel", null).show();
   }
   void startWa() {
     NodeBridge.clearStaleStopControl(this);
-    sp().edit().putBoolean("wa_on", true).commit();
+    // Manual start: auto coordination OFF so auto does not fight the owner.
+    sp().edit().putBoolean("wa_on", true).putBoolean("auto_coord", false).commit();
     // Write config from the main process first: the :node process reading
     // SharedPreferences secrets is not multi-process safe.
     try { NodeBridge.writeConfig(this, Api.secret(this, "agentkey"),
         Api.secret(this, "geminikey"), null); } catch (Exception e) {}
     Intent s = new Intent(this, NodeService.class);
     if (Build.VERSION.SDK_INT >= 26) startForegroundService(s); else startService(s);
-    toast("Phone bot starting — scan the QR or use a pairing code");
+    toast("Phone bot starting · Auto coordination OFF (manual)");
     home();
     if (!batteryExempt()) h.postDelayed(() -> new AlertDialog.Builder(this)
         .setTitle("Allow background running?")
@@ -1232,9 +1278,15 @@ public class MainActivity extends Activity {
       // (control.json is read by Node on boot, so the code comes by itself).
       new AlertDialog.Builder(this)
           .setTitle("Is the PC bot OFF?")
-          .setMessage("Do not turn the phone bot ON while the shop PC is ON — "
-              + "both on the same number can disconnect WhatsApp. "
-              + "Tap Start only when the PC is OFF.")
+          .setMessage("Auto Coordination already starts the phone bot by itself "
+
+              + "when the PC goes offline, and keeps it standby while the PC is ON. "
+
+              + "Manual start turns Auto Coordination OFF. "
+
+              + "Do not turn the phone bot ON while the shop PC is ON — "
+
+              + "both on the same number can disconnect WhatsApp.")
           .setPositiveButton("PC is OFF, Start", (d, w) -> {
             startWa();
             sendPairingControl(digits);
@@ -1256,10 +1308,11 @@ public class MainActivity extends Activity {
     }
   }
   void stopWa() {
-    sp().edit().putBoolean("wa_on", false).apply();
+    // Manual stop: auto coordination OFF so auto does not restart it.
+    sp().edit().putBoolean("wa_on", false).putBoolean("auto_coord", false).commit();
     try { NodeBridge.writeConfig(this, Api.secret(this, "agentkey"), Api.secret(this, "geminikey"), null); } catch (Exception e) {}
     try { NodeBridge.sendControl(this, "wa-off", null); } catch (Exception e) {}
-    toast("Phone bot OFF — PC is primary");
+    toast("Phone bot OFF · Auto coordination OFF (manual)");
     home();
   }
   void updateWa() {
@@ -1276,6 +1329,28 @@ public class MainActivity extends Activity {
         && !state.equals("error");
     waTitle.setText(on ? "Bot is ON on phone" : "Bot is OFF on phone");
     setWaSwitch(on);
+    if (coordSwitch != null && coordStatus != null) {
+      boolean auto = sp().getBoolean("auto_coord", true);
+      coordGuard = true; coordSwitch.setChecked(auto); coordGuard = false;
+      long coordLast = sp().getLong("coord_last", 0);
+      boolean pcOnline = sp().getBoolean("pc_online", false);
+      if (!auto) {
+        coordStatus.setText("Auto OFF — manual control");
+        coordStatus.setTextColor(MUTED);
+      } else if (coordLast == 0 || System.currentTimeMillis() - coordLast > 90000) {
+        coordStatus.setText("Checking PC status…");
+        coordStatus.setTextColor(ORANGE_DARK);
+      } else if (pcOnline) {
+        coordStatus.setText("PC online — phone bot standby (auto)");
+        coordStatus.setTextColor(GREEN);
+      } else if (on) {
+        coordStatus.setText("PC offline — phone bot active (auto)");
+        coordStatus.setTextColor(GREEN);
+      } else {
+        coordStatus.setText("PC offline — phone bot starting (auto)");
+        coordStatus.setTextColor(ORANGE_DARK);
+      }
+    }
     waStartBtn.setText(on ? "Stop WhatsApp Bot" : "Start WhatsApp Bot");
     styleBtn(waStartBtn, on ? RED : GREEN, Color.WHITE);
     waRestartRow.setVisibility(on ? View.VISIBLE : View.GONE);
@@ -1797,6 +1872,9 @@ public class MainActivity extends Activity {
     sb.append("Android Agent Log\n");
     sb.append("Time: ").append(new java.util.Date().toString()).append("\n");
     sb.append("Phone bot switch: ").append(sp().getBoolean("wa_on", false) ? "ON" : "OFF").append("\n");
+    sb.append("Auto coordination: ").append(sp().getBoolean("auto_coord", true) ? "ON" : "OFF")
+        .append(" · PC online: ").append(sp().getBoolean("pc_online", false) ? "yes" : "no")
+        .append(" · ").append(sp().getString("coord_state", "")).append("\n");
     JSONObject s = readWaStatus();
     if (s == null) sb.append("WhatsApp status: (no status file yet — bot never started)\n");
     else {
