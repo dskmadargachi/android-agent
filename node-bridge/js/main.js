@@ -528,6 +528,12 @@ async function onMessage(msg) {
     }
     const mime = (m.mimetype || '').split(';')[0];
     const fname = m.filename || `whatsapp-${Date.now()}.${{ 'image/jpeg': 'jpg', 'image/png': 'png', 'application/pdf': 'pdf' }[mime] || 'bin'}`;
+    try { const inc = path.join(DIR, 'incoming'); fs.mkdirSync(inc, { recursive: true });
+      const safe = String(fname).replace(/[^A-Za-z0-9._-]/g, '_');
+      const tmpF = path.join(inc, Date.now() + '_' + safe + '.part');
+      fs.writeFileSync(tmpF, buf); fs.renameSync(tmpF, tmpF.slice(0, -5));
+      log('💾 WhatsApp file queued for Documents/Android Agent: ' + safe);
+    } catch (e) { log('⚠️ save incoming failed: ' + e.message); }
     const g = await lockIntake(msg.from, { buf, name: fname, mime });   // 🔒 ask password in chat, hold file
     if (g.status !== 'ok') {
       try { await waClient.sendMessage(msg.from, g.text); } catch (e) { log('⚠️  password question failed: ' + e.message); }

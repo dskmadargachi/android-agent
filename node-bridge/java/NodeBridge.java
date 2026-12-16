@@ -224,7 +224,7 @@ public class NodeBridge {
     if (want != null) writeAtomic(marker, want);   // marker last, only after verification
   }
 
-  private static void appendBridgeLog(Context c, String msg) {
+  public static void appendBridgeLog(Context c, String msg) {
     try {
       bridgeDir(c).mkdirs();
       FileOutputStream fos = new FileOutputStream(new File(bridgeDir(c), "bridge.log"), true);

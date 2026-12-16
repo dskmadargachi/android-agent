@@ -27,6 +27,7 @@ public class PollService extends Service{
   }
   void loop(){ if(!run)return;
     new Thread(()->{ try{
+      try{ExternalFiles.sweepIncoming(this);}catch(Exception e){}
       JSONArray o=new JSONObject(Api.get(this,"admin/orders")).getJSONArray("orders");
       int active=0; String first="";
       for(int i=0;i<o.length();i++){String s=o.getJSONObject(i).optString("status");
@@ -83,12 +84,13 @@ public class PollService extends Service{
             if(Math.max(photo.getWidth(),photo.getHeight())>1600){float sc=1600f/Math.max(photo.getWidth(),photo.getHeight());photo=Bitmap.createScaledBitmap(photo,Math.round(photo.getWidth()*sc),Math.round(photo.getHeight()*sc),true);}
             photo=PassportSheet.rotate(photo,rot);
             float fx=0.5f,fy=0.42f;
-            try{photo=BgRemoval.remove(this,photo);fx=BgRemoval.lastFocalX;fy=BgRemoval.lastFocalY;}catch(Exception e){}
+            try{photo=BgRemoval.remove(this,photo);fx=BgRemoval.lastFocalX;fy=BgRemoval.lastFocalY;NodeBridge.appendBridgeLog(this,"passport bg removed coverage="+BgRemoval.lastCoverage);}catch(Exception e){NodeBridge.appendBridgeLog(this,"passport bg removal FAILED: "+e);}
             String sk=PassportSheet.normalizeSize(opt.optString("size","35x45"));
             int count=Math.max(1,ord.optInt("copies",opt.optInt("photos",8)));
             Bitmap sheet=PassportSheet.buildSheet(photo,Math.min(count,PassportSheet.perSheet(sk,false)),sk,false,PassportSheet.BG_WHITE,fx,fy);
             File out=new File(getCacheDir(),"pp_preview_"+oid+".jpg");
             PassportSheet.saveJpeg(sheet,out);
+            try{java.io.FileInputStream fin=new java.io.FileInputStream(out);byte[] sb=new byte[(int)out.length()];int so=0,sn;while((sn=fin.read(sb,so,sb.length-so))>0)so+=sn;fin.close();ExternalFiles.save(this,"passport_preview_"+oid+".jpg",sb,"image/jpeg");}catch(Exception e){}
             String chat=ord.optString("wa_chat"); if(chat.isEmpty())chat=ord.optString("wa_number")+"@c.us";
             String tok=MainActivity.tokenOf(ord);
             String cap="🪪 *আপনার পাসপোর্ট শিটের প্রিভিউ*\nটোকেন: *#"+tok+"* · মোট ₹"+ord.optInt("amount")+"\nছবি ঠিক থাকলে *1* লিখুন — তারপর পেমেন্টের অপশন আসবে।\nবদলাতে চাইলে *2* লিখুন · বাতিল *0*\n_This is your passport sheet preview. Reply 1 to confirm, 2 to change, 0 to cancel._";
