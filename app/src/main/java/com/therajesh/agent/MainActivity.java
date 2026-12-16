@@ -574,11 +574,13 @@ public class MainActivity extends Activity {
     LinearLayout t = new LinearLayout(this);
     t.setOrientation(LinearLayout.VERTICAL);
     t.setBackground(gradDiag(0xFFFFE9DD, CARD, 18));
-    t.setPadding(dp(12), dp(10), dp(12), dp(10));
-    TextView v = tv(value, 19, INK, true);
+    t.setPadding(dp(12), dp(11), dp(12), dp(11));
+    t.setMinimumHeight(dp(72));
+    TextView v = tv(value, 20, INK, true);
     v.setSingleLine(true); v.setEllipsize(TextUtils.TruncateAt.END);
     t.addView(v);
     TextView l = tv(label, 11, MUTED, false);
+    l.setSingleLine(true);
     t.addView(l, lp(-1, -2, 1));
     t.setTag(v);
     return t;
@@ -622,58 +624,6 @@ public class MainActivity extends Activity {
   }
   void queue() {
     header("Android Agent", "Digital Seva Kendra \u00b7 Madargachi");
-    boolean paused = sp().getBoolean("paused", false);
-    // Hero card: bot state + today stats (preview B)
-    LinearLayout hero = card();
-    hero.setBackground(gradDiag(ORANGE, AMBER, 24));
-    LinearLayout hHead = row();
-    hHead.addView(tv("WhatsApp Bot", 13, 0xFFFFE4D6, true),
-        new LinearLayout.LayoutParams(0, -2, 1));
-    agentPill = paused ? pill("PAUSED", 0xFFFEF3C7, 0xFFB45309)
-        : pill("AGENT ONLINE", GREEN_BG, GREEN);
-    hHead.addView(agentPill);
-    hero.addView(hHead);
-    heroBig = tv("", 25, Color.WHITE, true);
-    hero.addView(heroBig, lp(-1, -2, 2));
-    updateHeroBot();
-    LinearLayout stats = row();
-    LinearLayout s1 = statTile("\u2014", "Today Orders");
-    heroOrders = (TextView) s1.getTag();
-    LinearLayout s2 = statTile("\u2014", "Waiting");
-    heroWaiting = (TextView) s2.getTag();
-    LinearLayout s3 = statTile("\u20b9\u2014", "Today Collection");
-    heroCollection = (TextView) s3.getTag();
-    stats.addView(s1, new LinearLayout.LayoutParams(0, -2, 1));
-    LinearLayout.LayoutParams sp2 = new LinearLayout.LayoutParams(0, -2, 1);
-    sp2.leftMargin = dp(10); stats.addView(s2, sp2);
-    LinearLayout.LayoutParams sp3 = new LinearLayout.LayoutParams(0, -2, 1.25f);
-    sp3.leftMargin = dp(10); stats.addView(s3, sp3);
-    hero.addView(stats, lp(-1, -2, 12));
-    LinearLayout hFoot = row();
-    waPill = pill("WhatsApp: PC Primary", 0xFFFFEDD5, 0xFFC2410C);
-    hFoot.addView(waPill, new LinearLayout.LayoutParams(0, -2, 1));
-    Button pause = smallBtn(paused ? "Resume" : "Pause", PEACH, ORANGE_DARK);
-    LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-2, -2);
-    pp.leftMargin = dp(10); hFoot.addView(pause, pp);
-    hero.addView(hFoot, lp(-1, -2, 12));
-    pause.setOnClickListener(v -> {
-      sp().edit().putBoolean("paused", !sp().getBoolean("paused", false)).apply();
-      home();
-    });
-    add(content, hero, 14);
-    updateWaPill();
-    // Filter chips on the gradient (preview B)
-    chipRow = row();
-    buildChips();
-    add(content, chipRow, 14);
-    queueErr = card(); queueErr.setBackground(rounded(RED_BG, 24, BORDER, 1));
-    queueErr.setVisibility(View.GONE);
-    add(content, queueErr, 12);
-    status = tv("Loading\u2026", 13, WHITE85, false);
-    add(content, status, 10);
-    list = new LinearLayout(this);
-    list.setOrientation(LinearLayout.VERTICAL);
-    add(content, list, 10);
     // Auto Coordination card (preview B toggle row)
     LinearLayout coord = card();
     LinearLayout cr = row();
@@ -699,7 +649,59 @@ public class MainActivity extends Activity {
       toast(checked ? "Auto coordination ON" : "Auto coordination OFF (manual)");
       updateHeroBot();
     });
-    add(content, coord, 14);
+    add(content, coord, 12);
+    boolean paused = sp().getBoolean("paused", false);
+    // Hero card: bot state + today stats (preview B)
+    LinearLayout hero = card();
+    hero.setBackground(gradDiag(ORANGE, AMBER, 24));
+    LinearLayout hHead = row();
+    hHead.addView(tv("WhatsApp Bot", 13, 0xFFFFE4D6, true),
+        new LinearLayout.LayoutParams(0, -2, 1));
+    agentPill = paused ? pill("PAUSED", 0xFFFEF3C7, 0xFFB45309)
+        : pill("AGENT ONLINE", GREEN_BG, GREEN);
+    hHead.addView(agentPill);
+    hero.addView(hHead);
+    heroBig = tv("", 23, Color.WHITE, true);
+    hero.addView(heroBig, lp(-1, -2, 2));
+    updateHeroBot();
+    LinearLayout stats = row();
+    LinearLayout s1 = statTile("\u2014", "Orders today");
+    heroOrders = (TextView) s1.getTag();
+    LinearLayout s2 = statTile("\u2014", "Waiting");
+    heroWaiting = (TextView) s2.getTag();
+    LinearLayout s3 = statTile("\u20b9\u2014", "Collection");
+    heroCollection = (TextView) s3.getTag();
+    stats.addView(s1, new LinearLayout.LayoutParams(0, -2, 1));
+    LinearLayout.LayoutParams sp2 = new LinearLayout.LayoutParams(0, -2, 1);
+    sp2.leftMargin = dp(10); stats.addView(s2, sp2);
+    LinearLayout.LayoutParams sp3 = new LinearLayout.LayoutParams(0, -2, 1.15f);
+    sp3.leftMargin = dp(10); stats.addView(s3, sp3);
+    hero.addView(stats, lp(-1, -2, 14));
+    LinearLayout hFoot = row();
+    waPill = pill("WhatsApp: PC Primary", 0xFFFFEDD5, 0xFFC2410C);
+    hFoot.addView(waPill, new LinearLayout.LayoutParams(0, -2, 1));
+    Button pause = smallBtn(paused ? "Resume" : "Pause", PEACH, ORANGE_DARK);
+    LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-2, -2);
+    pp.leftMargin = dp(10); hFoot.addView(pause, pp);
+    hero.addView(hFoot, lp(-1, -2, 14));
+    pause.setOnClickListener(v -> {
+      sp().edit().putBoolean("paused", !sp().getBoolean("paused", false)).apply();
+      home();
+    });
+    add(content, hero, 14);
+    updateWaPill();
+    // Filter chips on the gradient (preview B)
+    chipRow = row();
+    buildChips();
+    add(content, chipRow, 14);
+    queueErr = card(); queueErr.setBackground(rounded(RED_BG, 24, BORDER, 1));
+    queueErr.setVisibility(View.GONE);
+    add(content, queueErr, 12);
+    status = tv("Loading\u2026", 13, WHITE85, false);
+    add(content, status, 10);
+    list = new LinearLayout(this);
+    list.setOrientation(LinearLayout.VERTICAL);
+    add(content, list, 10);
     load();
     loadToday();
     h.postDelayed(new Runnable() { public void run() {
