@@ -9,7 +9,7 @@ package com.therajesh.agent;
 import android.app.*; import android.content.*; import android.content.res.ColorStateList;
 import android.graphics.*; import android.graphics.drawable.*; import android.graphics.pdf.PdfRenderer;
 import android.hardware.usb.*; import android.net.Uri; import android.os.*; import android.print.*;
-import android.text.InputType; import android.text.TextUtils; import android.view.*; import android.widget.*;
+import android.text.InputType; import android.webkit.*; import android.text.TextUtils; import android.view.*; import android.widget.*;
 import org.json.*; import java.io.*; import java.util.*;
 
 public class MainActivity extends Activity {
@@ -32,6 +32,7 @@ public class MainActivity extends Activity {
   JSONArray orders = new JSONArray();
   String tab = "queue"; boolean inDetail = false; boolean queuePolling=false; LinearLayout queueErr;
   Bitmap passportPhoto = null;
+  String toolMode="menu"; java.util.List<Bitmap> scanPages=new ArrayList<>(); Bitmap idFront=null,idBack=null; WebView p2pView=null; TextView p2pStatus=null,tgStatus=null;
 
   SharedPreferences sp() { return getSharedPreferences("agent", 0); }
   int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
@@ -132,6 +133,10 @@ public class MainActivity extends Activity {
     if (t.contains("photo") || t.contains("sheet") || t.contains("background")) return R.drawable.ic_photo;
     if (t.contains("key") || t.contains("save")) return R.drawable.ic_key;
     if (t.contains("log")) return R.drawable.ic_log;
+    if (t.contains("scan")) return R.drawable.ic_scan;
+    if (t.contains("card")) return R.drawable.ic_card;
+    if (t.contains("telegram")) return R.drawable.ic_telegram;
+    if (t.contains("p2p")) return R.drawable.ic_p2p;
     if (t.contains("usb")) return R.drawable.ic_usb;
     if (t.contains("battery") || t.contains("background running")) return R.drawable.ic_battery;
     if (t.contains("cash") || t.contains("approve") || t.contains("open") || t.contains("allow")) return R.drawable.ic_check;
@@ -276,9 +281,9 @@ public class MainActivity extends Activity {
     navBar.removeAllViews();
     String[][] defs = {{"queue", "Queue"}, {"counter", "Counter"},
         {"passport", "Passport"}, {"whatsapp", "WhatsApp"},
-        {"settings", "Settings"}};
+        {"tools", "Tools"}, {"settings", "Settings"}};
     int[] navIcons = {R.drawable.ic_queue, R.drawable.ic_counter,
-        R.drawable.ic_passport, R.drawable.ic_chat, R.drawable.ic_settings};
+        R.drawable.ic_passport, R.drawable.ic_chat, R.drawable.ic_tools, R.drawable.ic_settings};
     int navIdx = 0;
     for (String[] d : defs) {
       final String key = d[0];
@@ -324,6 +329,7 @@ public class MainActivity extends Activity {
     else if (tab.equals("counter")) counter();
     else if (tab.equals("passport")) passport();
     else if (tab.equals("whatsapp")) whatsapp();
+    else if (tab.equals("tools")) tools();
     else settings();
   }
 
@@ -1529,6 +1535,21 @@ public class MainActivity extends Activity {
   }
   protected void onActivityResult(int req, int res, Intent data) {
     super.onActivityResult(req, res, data);
+    if (res == RESULT_OK && req >= 11 && req <= 14) {
+      try {
+        if (req == 11 && data != null && data.getExtras() != null
+            && data.getExtras().get("data") instanceof Bitmap) {
+          scanPages.add((Bitmap) data.getExtras().get("data")); tab = "tools"; toolMode = "scanner"; home(); return;
+        }
+        if (data != null && data.getData() != null) {
+          Bitmap b = loadPicked(data.getData());
+          if (req == 12) { scanPages.add(b); toolMode = "scanner"; }
+          else if (req == 13) { idFront = b; toolMode = "idcard"; }
+          else if (req == 14) { idBack = b; toolMode = "idcard"; }
+          tab = "tools"; home(); return;
+        }
+      } catch (Exception e) { toast("Could not read that photo"); }
+    }
     if (req == 7 && res == RESULT_OK && data != null && data.getData() != null) {
       try {
         InputStream in1 = getContentResolver().openInputStream(data.getData());
@@ -1544,6 +1565,211 @@ public class MainActivity extends Activity {
         tab = "passport"; home();
       } catch (Exception e) { toast("Could not read that photo"); }
     }
+  }
+
+
+  // ================= Tools: Scanner / ID-PVC / Telegram / P2P =================
+  void tools() {
+    if (toolMode.equals("scanner")) { scanner(); return; }
+    if (toolMode.equals("idcard")) { idcard(); return; }
+    if (toolMode.equals("telegram")) { telegram(); return; }
+    if (toolMode.equals("p2p")) { p2p(); return; }
+    header("Tools", "Scanner · ID Card · Telegram · P2P");
+    String[][] items = {
+      {"Scanner", "Camera scan to PDF — enhance, save and print", "scanner"},
+      {"ID / PVC Card", "Front + back card sheet on A4, ready to print", "idcard"},
+      {"Telegram", "Bot status, setup and Telegram orders", "telegram"},
+      {"P2P Receive", "Receive files directly from customer phone (standby — PC is primary)", "p2p"}};
+    int[] icons = {R.drawable.ic_scan, R.drawable.ic_card, R.drawable.ic_telegram, R.drawable.ic_p2p};
+    for (int i = 0; i < items.length; i++) {
+      final String mode = items[i][2];
+      LinearLayout c = card(); cardTitle(c, icons[i], items[i][0], PEACH, ORANGE);
+      add(c, tv(items[i][1], 14, MUTED, false), 8);
+      Button b = btn("Open " + items[i][0], ORANGE); add(c, b, 14);
+      b.setOnClickListener(v -> { toolMode = mode; home(); });
+      add(content, c, 14);
+    }
+  }
+  void toolBack(String title, String sub) {
+    header(title, sub);
+    Button back = outlineBtn("← Tools", ORANGE_DARK, BORDER);
+    add(content, back, 14);
+    back.setOnClickListener(v -> { toolMode = "menu"; home(); });
+  }
+  Bitmap loadPicked(Uri uri) throws Exception {
+    InputStream i1 = getContentResolver().openInputStream(uri);
+    int rot = PassportSheet.exifRotationDegrees(i1); i1.close();
+    InputStream i2 = getContentResolver().openInputStream(uri);
+    BitmapFactory.Options bo = new BitmapFactory.Options(); bo.inJustDecodeBounds = true;
+    BitmapFactory.decodeStream(i2, null, bo); i2.close();
+    int sample = 1; while (bo.outWidth / sample > 2000 || bo.outHeight / sample > 2000) sample *= 2;
+    InputStream in = getContentResolver().openInputStream(uri);
+    BitmapFactory.Options o = new BitmapFactory.Options(); o.inSampleSize = sample;
+    Bitmap b = PassportSheet.rotate(BitmapFactory.decodeStream(in, null, o), rot); in.close();
+    return b;
+  }
+  void scanner() {
+    toolBack("Scanner", "Scan pages to PDF");
+    LinearLayout c = card(); cardTitle(c, R.drawable.ic_scan, "Camera Scanner", PEACH, ORANGE);
+    add(c, tv(scanPages.size() + " page(s) scanned. Add pages, then make the PDF.", 14, MUTED, false), 8);
+    for (Bitmap b : scanPages) {
+      ImageView iv = new ImageView(this); iv.setImageBitmap(b);
+      iv.setAdjustViewBounds(true); iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+      iv.setBackground(rounded(0xFFFFFBF4, 14, BORDER, 1)); iv.setMinimumHeight(dp(160));
+      c.addView(iv, lp(-1, -2, 12));
+    }
+    Button cam = btn("Scan Page (Camera)", ORANGE); add(c, cam, 16);
+    cam.setOnClickListener(v -> startActivityForResult(
+        new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE), 11));
+    Button gal = outlineBtn("Add Page from Gallery", INK, BORDER); add(c, gal, 10);
+    gal.setOnClickListener(v -> { Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+      i.setType("image/*"); startActivityForResult(i, 12); });
+    if (!scanPages.isEmpty()) {
+      Button clear = outlineBtn("Clear Pages", RED, BORDER); add(c, clear, 10);
+      clear.setOnClickListener(v -> { scanPages.clear(); home(); });
+      Button make = btn("Make PDF & Save", GREEN); add(c, make, 14);
+      final TextView st = tv("", 14, MUTED, true); add(c, st, 10);
+      make.setOnClickListener(v -> new Thread(() -> {
+        try {
+          List<Bitmap> pages = new ArrayList<>();
+          for (Bitmap b : scanPages) pages.add(Tools.enhance(b, true));
+          File f = new File(getCacheDir(), "scan_" + System.currentTimeMillis() + ".pdf");
+          Tools.makePdf(pages, f);
+          String where = ExternalFiles.save(this, f.getName(), readAll(new FileInputStream(f)), "application/pdf");
+          h.post(() -> { st.setText("Saved ✓ " + where);
+            Button pr = btn("Print Scan (WiFi Printer)", GREEN); add(c, pr, 12);
+            pr.setOnClickListener(x -> ippPrintFile(f, true));
+            Button ps = outlineBtn("Print Screen (WiFi / USB)", INK, BORDER); add(c, ps, 10);
+            ps.setOnClickListener(x -> printFile(f, "Scan", true)); });
+        } catch (Exception e) { h.post(() -> st.setText("Scan failed: " + e.getMessage())); }
+      }).start());
+    }
+    add(content, c, 14);
+  }
+  void ippPrintFile(File f, boolean pdf) {
+    String ip = sp().getString("printer_ip", "").trim();
+    if (ip.isEmpty()) { toast("Set the printer IP in Settings first"); return; }
+    toast("Printing…");
+    new Thread(() -> {
+      try {
+        byte[] d = readAll(new FileInputStream(f));
+        IppPrint.Options op = new IppPrint.Options(); op.color = true;
+        op.media = IppPrint.MEDIA_A4; op.jobName = f.getName();
+        IppPrint.Result r = pdf ? IppPrint.printPdf(ip, d, op) : IppPrint.printJpeg(ip, d, op);
+        h.post(() -> toast(r.ok ? "Printed ✓" : "Print failed: " + r.error));
+      } catch (Exception e) { h.post(() -> toast("Print failed: " + e.getMessage())); }
+    }).start();
+  }
+  void idcard() {
+    toolBack("ID / PVC Card", "Card sheet on A4");
+    LinearLayout c = card(); cardTitle(c, R.drawable.ic_card, "ID Card Sheet", PEACH, ORANGE);
+    add(c, tv("Choose front and back photos. Sheet is made at PVC card size (85.6 × 54 mm) on A4.", 14, MUTED, false), 8);
+    Button bf = outlineBtn(idFront == null ? "Choose Front Photo" : "Front ✓ — Change", ORANGE_DARK, BORDER);
+    add(c, bf, 16);
+    bf.setOnClickListener(v -> { Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+      i.setType("image/*"); startActivityForResult(i, 13); });
+    if (idFront != null) { ImageView iv = new ImageView(this); iv.setImageBitmap(idFront);
+      iv.setAdjustViewBounds(true); iv.setMinimumHeight(dp(140)); c.addView(iv, lp(-1, -2, 12)); }
+    Button bb = outlineBtn(idBack == null ? "Choose Back Photo" : "Back ✓ — Change", ORANGE_DARK, BORDER);
+    add(c, bb, 12);
+    bb.setOnClickListener(v -> { Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+      i.setType("image/*"); startActivityForResult(i, 14); });
+    if (idBack != null) { ImageView iv = new ImageView(this); iv.setImageBitmap(idBack);
+      iv.setAdjustViewBounds(true); iv.setMinimumHeight(dp(140)); c.addView(iv, lp(-1, -2, 12)); }
+    c.addView(label("HOW MANY CARDS"), lp(-1, -2, 16));
+    final Spinner pairs = spinner(new String[]{"1 Card", "2 Cards", "3 Cards", "4 Cards"});
+    c.addView(pairs, lp(-1, -2, 8));
+    Button make = btn("Make ID Card Sheet", ORANGE); add(c, make, 16);
+    final TextView st = tv("", 14, MUTED, true); add(c, st, 10);
+    final LinearLayout slot = new LinearLayout(this); slot.setOrientation(LinearLayout.VERTICAL);
+    c.addView(slot, lp(-1, -2, 0));
+    make.setOnClickListener(v -> {
+      if (idFront == null) { toast("Choose the front photo first"); return; }
+      int n = pairs.getSelectedItemPosition() + 1; make.setEnabled(false); st.setText("Making sheet…");
+      new Thread(() -> {
+        try {
+          Bitmap sheet = Tools.idSheet(idFront, idBack, n);
+          File f = new File(getCacheDir(), "id_card_sheet.jpg");
+          PassportSheet.saveJpeg(sheet, f);
+          String where = ExternalFiles.save(this, "id_card_sheet_" + System.currentTimeMillis() + ".jpg",
+              readAll(new FileInputStream(f)), "image/jpeg");
+          Bitmap prev = Bitmap.createScaledBitmap(sheet, 800, sheet.getHeight() * 800 / sheet.getWidth(), true);
+          h.post(() -> { make.setEnabled(true); st.setText("Sheet ready ✓ Saved " + where);
+            ImageView iv = new ImageView(this); iv.setImageBitmap(prev); iv.setAdjustViewBounds(true);
+            slot.removeAllViews(); slot.addView(iv, lp(-1, -2, 12));
+            Button pr = btn("Print Sheet (WiFi Printer)", GREEN); slot.addView(pr, lp(-1, -2, 12));
+            pr.setOnClickListener(x -> ippPrintFile(f, false));
+            Button ps = outlineBtn("Print Screen (WiFi / USB)", INK, BORDER); slot.addView(ps, lp(-1, -2, 10));
+            ps.setOnClickListener(x -> printFile(f, "ID card sheet", false)); });
+        } catch (Exception e) { h.post(() -> { make.setEnabled(true); st.setText("Failed: " + e.getMessage()); }); }
+      }).start();
+    });
+    add(content, c, 14);
+  }
+  void telegram() {
+    toolBack("Telegram", "Bot and Telegram orders");
+    LinearLayout c = card(); cardTitle(c, R.drawable.ic_telegram, "Telegram Bot", PEACH, ORANGE);
+    tgStatus = tv("Checking…", 15, MUTED, true); add(c, tgStatus, 10);
+    add(c, tv("Telegram orders come into the same Live Queue with a Telegram label. Cash orders can be approved there. The bot runs on the website server, so it works even when the PC is off.", 14, MUTED, false), 8);
+    Button setup = btn("Setup / Repair Telegram Bot", ORANGE); add(c, setup, 16);
+    setup.setOnClickListener(v -> new Thread(() -> {
+      try { String r = Api.post(this, "admin/tg-setup");
+        h.post(() -> { toast("Telegram setup done ✓"); telegramRefresh(); }); }
+      catch (Exception e) { h.post(() -> toast("Setup failed: " + e.getMessage())); }
+    }).start());
+    Button queueBtn = outlineBtn("Open Live Queue", INK, BORDER); add(c, queueBtn, 10);
+    queueBtn.setOnClickListener(v -> { tab = "queue"; home(); });
+    add(content, c, 14);
+    telegramRefresh();
+  }
+  void telegramRefresh() {
+    new Thread(() -> {
+      try {
+        JSONObject tg = new JSONObject(Api.get(this, "admin/tg-status")).optJSONObject("tg");
+        String s = tg == null ? "No status" :
+          (tg.optBoolean("configured") ? "Bot ON ✓" : "Bot not configured")
+          + (tg.optString("username").isEmpty() ? "" : " · @" + tg.optString("username"));
+        h.post(() -> { if (tgStatus != null) tgStatus.setText(s); });
+      } catch (Exception e) { h.post(() -> { if (tgStatus != null) tgStatus.setText("Status error: " + e.getMessage()); }); }
+    }).start();
+  }
+  void p2p() {
+    toolBack("P2P Receive", "Direct from customer phone");
+    LinearLayout c = card(); cardTitle(c, R.drawable.ic_p2p, "P2P Receiver (Standby)", PEACH, ORANGE);
+    add(c, tv("Use only when the shop PC is OFF. If the PC receiver is online it stays primary and this phone waits. Received files save to Documents/Android Agent and show below.", 14, MUTED, false), 8);
+    p2pStatus = tv("Starting receiver…", 15, MUTED, true); add(c, p2pStatus, 10);
+    p2pView = new WebView(this);
+    p2pView.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(220)));
+    WebSettings ws = p2pView.getSettings();
+    ws.setJavaScriptEnabled(true); ws.setDomStorageEnabled(true);
+    p2pView.addJavascriptInterface(new Object() {
+      @JavascriptInterface public void status(String s) {
+        h.post(() -> { if (p2pStatus != null) p2pStatus.setText("P2P: " + s); }); }
+      @JavascriptInterface public void order(String json) {
+        h.post(() -> { if (p2pStatus != null) p2pStatus.setText("P2P order received ✓ " + json); toast("P2P order received ✓"); }); }
+      @JavascriptInterface public void file(String name, String b64) {
+        new Thread(() -> { try {
+          ExternalFiles.save(MainActivity.this, "p2p_" + System.currentTimeMillis() + "_" + name,
+              android.util.Base64.decode(b64, 0), ExternalFiles.mimeOf(name));
+        } catch (Exception e) {} }).start(); }
+    }, "AndroidP2P");
+    String key = Api.secret(this, "agentkey");
+    String html = "<html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
+      + "<style>body{font-family:sans-serif;background:#fff7ec;color:#1d1712;padding:14px}"
+      + "#p2pBadge{display:inline-block;padding:8px 14px;border-radius:999px;font-weight:700}</style></head><body>"
+      + "<div id='p2pBadge'>P2P Receiver: Connecting…</div><div id='log'></div>"
+      + "<script>window.__P2P_AUTH__=function(){return {'x-agent-key':" + JSONObject.quote(key == null ? "" : key) + "}};</script>"
+      + "<script src='https://therajesh.shop/p2p.js'></script>"
+      + "<script src='https://therajesh.shop/p2p-counter.js'></script>"
+      + "<script>var seen={};setInterval(function(){try{AndroidP2P.status(P2PCounter.status());"
+      + "P2PCounter.orders().forEach(function(o){if(seen[o.id])return;seen[o.id]=1;"
+      + "AndroidP2P.order('#'+(o.token||o.id)+' Rs '+(o.amount||'')+' '+(o.status||''));"
+      + "(o.files||[]).forEach(function(f){var b=P2PCounter.blob(f.id);if(!b)return;"
+      + "var r=new FileReader();r.onload=function(){AndroidP2P.file(f.name||'file',String(r.result).split(',')[1]||'')};r.readAsDataURL(b)});});"
+      + "}catch(e){}},3000);</script></body></html>";
+    p2pView.loadDataWithBaseURL("https://therajesh.shop/", html, "text/html", "UTF-8", null);
+    c.addView(p2pView, lp(-1, -2, 14));
+    add(content, c, 14);
   }
 
   // ================= Agent Log (Settings) =================
