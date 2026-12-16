@@ -2,7 +2,8 @@ package com.therajesh.agent;
 import android.app.*; import android.content.*; import android.os.*;
 import org.json.*; import android.graphics.*; import java.io.*; import java.util.*;
 public class PollService extends Service{
-  Handler h=new Handler(Looper.getMainLooper()); boolean run=true;
+  Handler h=new Handler(Looper.getMainLooper()); boolean run=true; boolean looping=false;
+  PowerManager.WakeLock wake; android.net.wifi.WifiManager.WifiLock wifi;
   public IBinder onBind(Intent i){return null;}
   public int onStartCommand(Intent i,int f,int id){
     if(i!=null&&"toggle_pause".equals(i.getAction())){
@@ -12,8 +13,19 @@ public class PollService extends Service{
       nm2.notify(1,note(!p?"Printing paused":"Watching for new orders"));return START_STICKY;}
     NotificationManager nm=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);
     if(Build.VERSION.SDK_INT>=26)nm.createNotificationChannel(new NotificationChannel("orders","Orders",NotificationManager.IMPORTANCE_DEFAULT));
-    startForeground(1,note("Watching for new orders"));
-    loop(); return START_STICKY;
+    try{
+      if(Build.VERSION.SDK_INT>=29)startForeground(1,note("Watching for new orders"),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+      else startForeground(1,note("Watching for new orders"));
+    }catch(Throwable e){stopSelf();return START_NOT_STICKY;}
+    try{PowerManager pm=(PowerManager)getSystemService(POWER_SERVICE);
+      if(wake==null){wake=pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"rajesh:orders");wake.setReferenceCounted(false);}
+      if(!wake.isHeld())wake.acquire();}catch(Exception e){}
+    try{android.net.wifi.WifiManager wm=(android.net.wifi.WifiManager)getApplicationContext().getSystemService(WIFI_SERVICE);
+      if(wm!=null&&wifi==null){int mode=Build.VERSION.SDK_INT>=29?android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY:android.net.wifi.WifiManager.WIFI_MODE_FULL;
+        wifi=wm.createWifiLock(mode,"rajesh:orders");wifi.setReferenceCounted(false);}
+      if(wifi!=null&&!wifi.isHeld())wifi.acquire();}catch(Exception e){}
+    if(!looping){looping=true;loop();}
+    return START_STICKY;
   }
   Notification note(String t){
     Intent i=new Intent(this,MainActivity.class);
@@ -106,5 +118,14 @@ public class PollService extends Service{
     }catch(Exception e){} }).start();
     h.postDelayed(this::loop,5000);
   }
-  public void onDestroy(){run=false;super.onDestroy();}
+  public void onTaskRemoved(Intent root){
+    try{Intent i=new Intent(this,PollService.class);
+      PendingIntent pi=PendingIntent.getService(this,8,i,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+      AlarmManager am=(AlarmManager)getSystemService(ALARM_SERVICE);
+      if(am!=null)am.set(AlarmManager.RTC_WAKEUP,System.currentTimeMillis()+3000,pi);}catch(Exception e){}
+    super.onTaskRemoved(root);}
+  public void onDestroy(){run=false;looping=false;h.removeCallbacksAndMessages(null);
+    try{if(wake!=null&&wake.isHeld())wake.release();}catch(Exception e){}
+    try{if(wifi!=null&&wifi.isHeld())wifi.release();}catch(Exception e){}
+    super.onDestroy();}
 }

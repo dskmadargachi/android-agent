@@ -730,6 +730,12 @@ function startWhatsApp() {
   catch (e) { log('⚠️  WhatsApp module could not be loaded (' + errDetail(e) + ')'); waError = errDetail(e); waErrorAt = Date.now(); postStatus('error'); return; }
   try { if (installNode18Polyfills) installNode18Polyfills(log); if (wasmPreflight) wasmInfo = wasmPreflight(log); } catch (e) { log('⚠️  preflight failed:', errDetail(e)); }
   let booting = false;
+  let bootTimer = null, reconnectDelay = 5000;
+  const scheduleBoot = (ms, why) => {
+    if (bootTimer) return;   // one pending reconnect only - no double sockets
+    log('🔁 reconnect in ' + Math.round(ms / 1000) + 's' + (why ? ' (' + why + ')' : ''));
+    bootTimer = setTimeout(() => { bootTimer = null; boot(); }, ms);
+  };
   const boot = () => {
     if (booting) return; booting = true;
     waStage = 'initialize';
@@ -738,9 +744,12 @@ function startWhatsApp() {
     client.on('pairing-code', (code, phone) => { if (client !== waClient) return; pairingCode = code; pairingPhone = phone || ''; pairingError = ''; waStage = 'pairing'; log('🔢 pairing code shown in app – enter it in WhatsApp > Linked devices > Link with phone number'); writeStatusFile(); });
     client.on('pairing-error', (m) => { if (client !== waClient) return; pairingError = String(m || 'pairing code failed'); writeStatusFile(); });
     client.on('authenticated', () => { waStage = 'authenticated'; pairingCode = ''; pairingError = ''; log('🔐 WhatsApp authenticated'); postStatus('authenticated', ''); });
-    client.on('auth_failure', (m) => { if (client !== waClient) return; booting = false; waStage = 'auth-failure'; waError = String(m || 'auth failure'); waErrorAt = Date.now(); log('❌ WhatsApp auth failed:', m, '- retrying in 30 s'); postStatus('error'); setTimeout(boot, 30000); });
-    client.on('ready', () => { if (client !== waClient) return; booting = false; waStage = 'ready'; waNumber = (client.info && client.info.wid && client.info.wid.user) || ''; pairingCode = ''; pairingError = ''; log('✅ WhatsApp connected  +' + waNumber); postStatus('ready', ''); pumpOutbox(); });
-    client.on('disconnected', (why) => { if (client !== waClient) return; booting = false; waStage = 'disconnected'; pairingCode = ''; waError = String(why || 'disconnected'); waErrorAt = Date.now(); log('⚠️  WhatsApp disconnected:', why, '– reconnecting in 10 s'); postStatus('disconnected', ''); try { client.destroy(); } catch {} setTimeout(boot, 10000); });
+    client.on('auth_failure', (m) => { if (client !== waClient) return; booting = false; waStage = 'auth-failure'; waError = String(m || 'auth failure'); waErrorAt = Date.now(); log('❌ WhatsApp auth failed:', m); postStatus('error'); scheduleBoot(30000, 'auth failure'); });
+    client.on('ready', () => { if (client !== waClient) return; booting = false; reconnectDelay = 5000; waStage = 'ready'; waNumber = (client.info && client.info.wid && client.info.wid.user) || ''; pairingCode = ''; pairingError = ''; log('✅ WhatsApp connected  +' + waNumber); postStatus('ready', ''); pumpOutbox(); });
+    client.on('disconnected', (why) => { if (client !== waClient) return; booting = false; waStage = 'disconnected'; pairingCode = ''; waError = String(why || 'disconnected'); waErrorAt = Date.now(); log('⚠️  WhatsApp disconnected:', why); postStatus('disconnected', ''); try { client.destroy(); } catch {}
+      const loggedOut = /LOGOUT|code 401/.test(String(why || ''));
+      scheduleBoot(loggedOut ? 5000 : reconnectDelay, loggedOut ? 'fresh login' : 'connection lost');
+      reconnectDelay = Math.min(60000, reconnectDelay * 2); });
     client.on('message', (msg) => {
       const key = msg.from || 'unknown';
       const prev = chains.get(key) || Promise.resolve();
@@ -757,14 +766,15 @@ function startWhatsApp() {
       log('❌ WhatsApp could not start:', waError, '- retrying in 30 s');
       postStatus('error');
       try { client.destroy(); } catch {}
-      setTimeout(boot, 30000);
+      scheduleBoot(30000, 'start failed');
     });
   };
   waRestartFn = async () => {   // fresh Baileys session, same login folder (no new QR unless logged out)
-    booting = false;
+    if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; }
+    reconnectDelay = 5000; booting = false;
     try { await Promise.race([waClient.destroy(), sleep(3000)]); } catch {}
     postStatus('starting', '');
-    setTimeout(boot, 1000);
+    scheduleBoot(1000, 'restart');
   };
   boot();
   setInterval(pumpTick, 2500);

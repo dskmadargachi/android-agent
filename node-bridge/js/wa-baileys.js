@@ -293,6 +293,7 @@ class BaileysClient extends EventEmitter {
     try { sock = B.make({
       auth: state, ...(version ? { version } : {}), logger: silent, browser: (B.Browsers && B.Browsers.ubuntu) ? B.Browsers.ubuntu('Chrome') : ['Ubuntu', 'Chrome', '22.04.4'],   // standard tuple: custom OS name can make WhatsApp reject pairing-code linking
       printQRInTerminal: false, markOnlineOnConnect: true, syncFullHistory: false, generateHighQualityLinkPreview: false,
+      connectTimeoutMs: 60000, keepAliveIntervalMs: 20000, retryRequestDelayMs: 2000, maxMsgRetryCount: 5,
     }); }
     catch (e) { const err = new Error('makeWASocket failed: ' + ((e && e.message) || e)); err.cause = e; err.stage = 'make-socket'; throw err; }
     this.sock = sock; this._qrSeen = false;

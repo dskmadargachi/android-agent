@@ -14,6 +14,7 @@ import org.json.JSONObject;
 
 public class NodeService extends Service {
   private PowerManager.WakeLock wake;
+  private android.net.wifi.WifiManager.WifiLock wifi;
   private final Handler h = new Handler(Looper.getMainLooper());
   private boolean startedOnce = false;
 
@@ -24,10 +25,11 @@ public class NodeService extends Service {
     if (Build.VERSION.SDK_INT >= 26)
       nm.createNotificationChannel(new NotificationChannel("whatsapp", "WhatsApp bot", NotificationManager.IMPORTANCE_LOW));
     try {
+      String first = startedOnce ? "WhatsApp bot running" : "WhatsApp bot starting…";
       if (Build.VERSION.SDK_INT >= 29)
-        startForeground(3, note("WhatsApp bot starting…"), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        startForeground(3, note(first), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
       else
-        startForeground(3, note("WhatsApp bot starting…"));
+        startForeground(3, note(first));
     } catch (Throwable e) {
       // FGS start can be refused (background-start restrictions, Android
       // 14/15 dataSync rules). Record why instead of crashing silently -
@@ -43,7 +45,19 @@ public class NodeService extends Service {
       PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
       wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rajesh:whatsapp");
       wake.setReferenceCounted(false);
-      wake.acquire();
+      if (!wake.isHeld()) wake.acquire();
+    } catch (Exception ignored) {}
+    try {  // keep WiFi radio awake so the socket is not dropped screen-off
+      android.net.wifi.WifiManager wm =
+          (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+      if (wm != null) {
+        int mode = Build.VERSION.SDK_INT >= 29
+            ? android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            : android.net.wifi.WifiManager.WIFI_MODE_FULL;
+        wifi = wm.createWifiLock(mode, "rajesh:whatsapp");
+        wifi.setReferenceCounted(false);
+        if (!wifi.isHeld()) wifi.acquire();
+      }
     } catch (Exception ignored) {}
     // Secrets come from the app's encrypted store (Api.saveSecret). Parent must
     // save the Gemini key as "geminikey" in setup UI; empty = no AI help.
@@ -67,6 +81,8 @@ public class NodeService extends Service {
   }
 
   private void refreshNote() {
+    try { if (wake != null && !wake.isHeld()) wake.acquire(); } catch (Exception ignored) {}
+    try { if (wifi != null && !wifi.isHeld()) wifi.acquire(); } catch (Exception ignored) {}
     JSONObject s = NodeBridge.readStatus(this);
     String state = s == null ? "starting" : s.optString("state", "starting");
     String err = s == null ? "" : s.optString("error", "");
@@ -74,7 +90,7 @@ public class NodeService extends Service {
     boolean stale = updatedAt > 0 && System.currentTimeMillis() - updatedAt > 45000
         && !"ready".equals(state) && !"qr".equals(state);
     String text = "ready".equals(state) ? "WhatsApp bot online +" + s.optString("number")
-        : "qr".equals(state) ? "Scan the QR in Rajesh Agent to link WhatsApp"
+        : "qr".equals(state) ? "Scan the QR in Android Agent to link WhatsApp"
         : stale ? "WhatsApp bot: " + state + " (status stale - Node may have died)"
         : ("error".equals(state) || "disconnected".equals(state)) && !err.isEmpty()
             ? "WhatsApp bot " + state + ": " + (err.length() > 90 ? err.substring(0, 90) + "…" : err)
@@ -88,15 +104,27 @@ public class NodeService extends Service {
     PendingIntent p = PendingIntent.getActivity(this, 0, i, PendingIntent.FLAG_IMMUTABLE);
     Notification.Builder b = Build.VERSION.SDK_INT >= 26
         ? new Notification.Builder(this, "whatsapp") : new Notification.Builder(this);
-    return b.setContentTitle("Rajesh Agent").setContentText(text)
+    return b.setContentTitle("Android Agent").setContentText(text)
         .setSmallIcon(android.R.drawable.ic_dialog_info).setContentIntent(p)
         .setOngoing(true).build();
   }
 
+  public void onTaskRemoved(Intent root) {
+    // Swiped away from Recents: ask Android to bring the bot back.
+    try {
+      Intent i = new Intent(this, NodeService.class);
+      PendingIntent pi = PendingIntent.getService(this, 7, i,
+          PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+      AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+      if (am != null) am.set(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 3000, pi);
+    } catch (Exception ignored) {}
+    super.onTaskRemoved(root);
+  }
   public void onDestroy() {
     h.removeCallbacksAndMessages(null);
     NodeBridge.sendControl(this, "stop", null);   // JS exits the process itself
     try { if (wake != null && wake.isHeld()) wake.release(); } catch (Exception ignored) {}
+    try { if (wifi != null && wifi.isHeld()) wifi.release(); } catch (Exception ignored) {}
     super.onDestroy();
     // Node cannot restart in this process; make sure the process really dies
     // so the next startService() gets a fresh one.
