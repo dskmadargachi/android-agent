@@ -159,6 +159,14 @@ public class MainActivity extends Activity {
     if (t.contains("queue")) return R.drawable.ic_back;
     if (t.contains("counter") || t.contains("website")) return R.drawable.ic_counter;
     if (t.contains("test") || t.contains("find")) return R.drawable.ic_wifi;
+    if (t.contains("reject") || t.contains("stop") || t.contains("logout") || t.contains("cancel")) return R.drawable.ic_close;
+    if (t.contains("choose") || t.contains("camera")) return R.drawable.ic_camera;
+    if (t.contains("download")) return R.drawable.ic_download;
+    if (t.contains("copy")) return R.drawable.ic_copy;
+    if (t.contains("generate") || t.contains("make")) return R.drawable.ic_photo;
+    if (t.contains("start")) return R.drawable.ic_play;
+    if (t.contains("pause")) return R.drawable.ic_pause;
+    if (t.contains("add") || t.contains("new")) return R.drawable.ic_plus;
     return 0;
   }
   void styleBtn(Button b, int bg, int fg) {
@@ -384,7 +392,7 @@ public class MainActivity extends Activity {
     } catch (Exception e) { return false; }
   }
   void requestBatteryExemption() {
-    if (batteryExempt()) { toast("Background running is already allowed ✓"); return; }
+    if (batteryExempt()) { toast("Background running is already allowed"); return; }
     try {
       Intent i = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
           Uri.parse("package:" + getPackageName()));
@@ -408,7 +416,7 @@ public class MainActivity extends Activity {
   void refreshBatteryCard() {
     if (batteryText == null || batteryBtn == null) return;
     if (batteryExempt()) {
-      batteryText.setText("Allowed ✓ — Android will not stop the WhatsApp bot or order alerts when the screen is off.");
+      batteryText.setText("Allowed — Android will not stop the WhatsApp bot or order alerts when the screen is off.");
       batteryBtn.setText("Background Running Allowed");
       styleBtn(batteryBtn, GREEN, Color.WHITE); batteryBtn.setEnabled(false);
     } else {
@@ -460,7 +468,7 @@ public class MainActivity extends Activity {
           Api.saveSecret(this, "agentkey", k);
           if (gem.getText().length() > 8) Api.saveSecret(this, "geminikey", gem.getText().toString().trim());
           if (pin.getText().length() >= 4) Api.saveSecret(this, "pin", pin.getText().toString());
-          toast("Agent key OK ✓");
+          toast("Agent key OK");
           tab = "queue"; home();
         });
       }).start();
@@ -917,9 +925,9 @@ public class MainActivity extends Activity {
         || s.equals("pay_choose") || s.equals("wa_wait");
     if (cashState || s.equals("pending") || s.equals("error")) {
       LinearLayout r = row();
-      Button ap = btn(cashState ? "✓ Cash Received" : "✓ Approve", GREEN);
+      Button ap = btn(cashState ? "Cash Received" : "Approve", GREEN);
       r.addView(ap, new LinearLayout.LayoutParams(0, -2, 1));
-      Button rej = outlineBtn("✕ Reject", RED, RED);
+      Button rej = outlineBtn("Reject", RED, RED);
       LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, -2, 1);
       rp.leftMargin = dp(12);
       r.addView(rej, rp);
@@ -1019,7 +1027,7 @@ public class MainActivity extends Activity {
           if (!r.ok) throw new Exception(r.error != null ? r.error : r.statusText);
         }
         if (markDone) Api.post(this, "admin/done/" + o.optString("id"));
-        h.post(() -> { toast("Printed ✓"); tab = "queue"; home(); });
+        h.post(() -> { toast("Printed"); tab = "queue"; home(); });
       } catch (Exception e) {
         h.post(() -> toast("WiFi print failed: " + e.getMessage() + " — try Print Screen"));
       }
@@ -1353,7 +1361,7 @@ public class MainActivity extends Activity {
     add(content, conn, 10);
     // Features checklist (preview)
     LinearLayout feat = card();
-    TextView featHead = tv("Bot Features  −", 15, INK, true);
+    TextView featHead = tv("Bot Features", 15, INK, true);
     feat.addView(featHead);
     LinearLayout featList = new LinearLayout(this);
     featList.setOrientation(LinearLayout.VERTICAL);
@@ -1362,13 +1370,13 @@ public class MainActivity extends Activity {
     featHead.setOnClickListener(v -> {
       boolean open = featList.getVisibility() != View.VISIBLE;
       featList.setVisibility(open ? View.VISIBLE : View.GONE);
-      featHead.setText(open ? "Bot Features  −" : "Bot Features  +");
+      featHead.setText(open ? "Bot Features" : "Bot Features");
     });
     String[] items = {"Order flow  1 · 2 · 3", "Passport preview confirm",
         "Cash Approve / Reject", "Double tick + blue tick", "Gemini help + voice notes"};
     for (String it : items) {
       LinearLayout fr = row();
-      fr.addView(tv("✓", 16, GREEN, true));
+      fr.addView(icon(R.drawable.ic_check, GREEN, 20));
       TextView t = tv(it, 14, INK, false);
       LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, -2, 1);
       tp.leftMargin = dp(12);
@@ -1692,7 +1700,7 @@ public class MainActivity extends Activity {
         try {
           Bitmap photo = passportPhoto; String note = "";
           if (bg.isChecked()) {
-            try { photo = BgRemoval.remove(this, passportPhoto); note = "Background removed ✓ · "; }
+            try { photo = BgRemoval.remove(this, passportPhoto); note = "Background removed · "; }
             catch (Throwable e) { note = "Background removal failed (" + e.getMessage() + "), original used · "; }
           }
           float[] rect = FaceFrame.cropRect(passportPhoto, sk);
@@ -1720,7 +1728,7 @@ public class MainActivity extends Activity {
                   op.color = true; op.media = a4.isChecked() ? IppPrint.MEDIA_A4 : IppPrint.MEDIA_4X6;
                   op.jobName = "Passport sheet";
                   IppPrint.Result r = IppPrint.printJpeg(ip, d, op);
-                  h.post(() -> toast(r.ok ? "Printed ✓" : "Print failed: " + r.error));
+                  h.post(() -> toast(r.ok ? "Printed" : "Print failed: " + r.error));
                 } catch (Exception e) { h.post(() -> toast(e.getMessage())); }
               }).start();
             });
@@ -1752,7 +1760,7 @@ public class MainActivity extends Activity {
         if (v.optBoolean("stamped") && out.exists()) {
           result = readAll(new FileInputStream(out));
           String kind = v.optString("kind");
-          lastSigNote = ("valid".equals(kind) ? "✓ Signature valid" : "invalid".equals(kind) ? "✕ Signature Invalid" : "? Signature Not Verified")
+          lastSigNote = ("valid".equals(kind) ? "Signature valid" : "invalid".equals(kind) ? "Signature Invalid" : "? Signature Not Verified")
               + (v.optString("signer").isEmpty() ? "" : " · " + v.optString("signer")) + " — badge stamped";
           h.post(() -> toast(lastSigNote));
         } else if (v.optBoolean("signed")) {
@@ -1887,7 +1895,7 @@ public class MainActivity extends Activity {
           File f = new File(getCacheDir(), "scan_" + System.currentTimeMillis() + ".pdf");
           Tools.makePdf(pages, f);
           String where = ExternalFiles.save(this, f.getName(), readAll(new FileInputStream(f)), "application/pdf");
-          h.post(() -> { st.setText("Saved ✓ " + where);
+          h.post(() -> { st.setText("Saved " + where);
             Button pr = btn("Print Scan (WiFi Printer)", GREEN); add(c, pr, 12);
             pr.setOnClickListener(x -> ippPrintFile(f, true));
             Button ps = outlineBtn("Print Screen (WiFi / USB)", INK, BORDER); add(c, ps, 10);
@@ -1907,7 +1915,7 @@ public class MainActivity extends Activity {
         IppPrint.Options op = new IppPrint.Options(); op.color = true;
         op.media = IppPrint.MEDIA_A4; op.jobName = f.getName();
         IppPrint.Result r = pdf ? IppPrint.printPdf(ip, d, op) : IppPrint.printJpeg(ip, d, op);
-        h.post(() -> toast(r.ok ? "Printed ✓" : "Print failed: " + r.error));
+        h.post(() -> toast(r.ok ? "Printed" : "Print failed: " + r.error));
       } catch (Exception e) { h.post(() -> toast("Print failed: " + e.getMessage())); }
     }).start();
   }
@@ -1915,13 +1923,13 @@ public class MainActivity extends Activity {
     toolBack("ID / PVC Card", "Card sheet on A4");
     LinearLayout c = card(); cardTitle(c, R.drawable.ic_card, "ID Card Sheet", PEACH, ORANGE);
     add(c, tv("Choose front and back photos. Sheet is made at PVC card size (85.6 × 54 mm) on A4.", 14, MUTED, false), 8);
-    Button bf = outlineBtn(idFront == null ? "Choose Front Photo" : "Front ✓ — Change", ORANGE_DARK, BORDER);
+    Button bf = outlineBtn(idFront == null ? "Choose Front Photo" : "Front — Change", ORANGE_DARK, BORDER);
     add(c, bf, 16);
     bf.setOnClickListener(v -> { Intent i = new Intent(Intent.ACTION_GET_CONTENT);
       i.setType("image/*"); startActivityForResult(i, 13); });
     if (idFront != null) { ImageView iv = new ImageView(this); iv.setImageBitmap(idFront);
       iv.setAdjustViewBounds(true); iv.setMinimumHeight(dp(140)); c.addView(iv, lp(-1, -2, 12)); }
-    Button bb = outlineBtn(idBack == null ? "Choose Back Photo" : "Back ✓ — Change", ORANGE_DARK, BORDER);
+    Button bb = outlineBtn(idBack == null ? "Choose Back Photo" : "Back — Change", ORANGE_DARK, BORDER);
     add(c, bb, 12);
     bb.setOnClickListener(v -> { Intent i = new Intent(Intent.ACTION_GET_CONTENT);
       i.setType("image/*"); startActivityForResult(i, 14); });
@@ -1945,7 +1953,7 @@ public class MainActivity extends Activity {
           String where = ExternalFiles.save(this, "id_card_sheet_" + System.currentTimeMillis() + ".jpg",
               readAll(new FileInputStream(f)), "image/jpeg");
           Bitmap prev = Bitmap.createScaledBitmap(sheet, 800, sheet.getHeight() * 800 / sheet.getWidth(), true);
-          h.post(() -> { make.setEnabled(true); st.setText("Sheet ready ✓ Saved " + where);
+          h.post(() -> { make.setEnabled(true); st.setText("Sheet ready Saved " + where);
             ImageView iv = new ImageView(this); iv.setImageBitmap(prev); iv.setAdjustViewBounds(true);
             slot.removeAllViews(); slot.addView(iv, lp(-1, -2, 12));
             Button pr = btn("Print Sheet (WiFi Printer)", GREEN); slot.addView(pr, lp(-1, -2, 12));
@@ -1965,7 +1973,7 @@ public class MainActivity extends Activity {
     Button setup = btn("Setup / Repair Telegram Bot", ORANGE); add(c, setup, 16);
     setup.setOnClickListener(v -> new Thread(() -> {
       try { String r = Api.post(this, "admin/tg-setup");
-        h.post(() -> { toast("Telegram setup done ✓"); telegramRefresh(); }); }
+        h.post(() -> { toast("Telegram setup done"); telegramRefresh(); }); }
       catch (Exception e) { h.post(() -> toast("Setup failed: " + e.getMessage())); }
     }).start());
     Button queueBtn = outlineBtn("Open Live Queue", INK, BORDER); add(c, queueBtn, 10);
@@ -1978,7 +1986,7 @@ public class MainActivity extends Activity {
       try {
         JSONObject tg = new JSONObject(Api.get(this, "admin/tg-status")).optJSONObject("tg");
         String s = tg == null ? "No status" :
-          (tg.optBoolean("configured") ? "Bot ON ✓" : "Bot not configured")
+          (tg.optBoolean("configured") ? "Bot ON" : "Bot not configured")
           + (tg.optString("username").isEmpty() ? "" : " · @" + tg.optString("username"));
         h.post(() -> { if (tgStatus != null) tgStatus.setText(s); });
       } catch (Exception e) { h.post(() -> { if (tgStatus != null) tgStatus.setText("Status error: " + e.getMessage()); }); }
@@ -1997,7 +2005,7 @@ public class MainActivity extends Activity {
       @JavascriptInterface public void status(String s) {
         h.post(() -> { if (p2pStatus != null) p2pStatus.setText("P2P: " + s); }); }
       @JavascriptInterface public void order(String json) {
-        h.post(() -> { if (p2pStatus != null) p2pStatus.setText("P2P order received ✓ " + json); toast("P2P order received ✓"); }); }
+        h.post(() -> { if (p2pStatus != null) p2pStatus.setText("P2P order received " + json); toast("P2P order received"); }); }
       @JavascriptInterface public void file(String name, String b64) {
         new Thread(() -> { try {
           ExternalFiles.save(MainActivity.this, "p2p_" + System.currentTimeMillis() + "_" + name,
@@ -2156,7 +2164,7 @@ public class MainActivity extends Activity {
           if (!err.isEmpty()) { keyMsg.setText(err); keyMsg.setTextColor(RED); keyMsg.setVisibility(View.VISIBLE); return; }
           Api.saveSecret(this, "agentkey", k);
           try { NodeBridge.writeConfig(this, k, Api.secret(this, "geminikey"), null); } catch (Exception e) {}
-          keyMsg.setText("Agent key OK ✓ Saved. If the bot is ON, stop and start it once.");
+          keyMsg.setText("Agent key OK Saved. If the bot is ON, stop and start it once.");
           keyMsg.setTextColor(GREEN); keyMsg.setVisibility(View.VISIBLE);
         });
       }).start();
