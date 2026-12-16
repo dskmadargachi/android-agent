@@ -1452,7 +1452,10 @@ public class MainActivity extends Activity {
             try { photo = BgRemoval.remove(this, passportPhoto); note = "Background removed ✓ · "; }
             catch (Throwable e) { note = "Background removal failed (" + e.getMessage() + "), original used · "; }
           }
-          Bitmap sheet = PassportSheet.buildSheet(photo, Math.min(n, PassportSheet.perSheet(sk, a4.isChecked())), sk, a4.isChecked(), bgColor);
+          float[] rect = FaceFrame.cropRect(passportPhoto, sk);
+          Bitmap sheet = rect != null
+            ? PassportSheet.buildSheetRect(photo, Math.min(n, PassportSheet.perSheet(sk, a4.isChecked())), sk, a4.isChecked(), bgColor, rect)
+            : PassportSheet.buildSheet(photo, Math.min(n, PassportSheet.perSheet(sk, a4.isChecked())), sk, a4.isChecked(), bgColor);
           File t = new File(getCacheDir(), "passport_sheet.jpg");
           PassportSheet.saveJpeg(sheet, t);
           final String fnote = note;

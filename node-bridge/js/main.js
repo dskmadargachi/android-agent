@@ -251,7 +251,15 @@ async function sendToNumber(to, text) {   // e.g. the daily report to the owner'
   try { const w = await waClient.getNumberId(digits); id = w && w._serialized; } catch {}
   await waClient.sendMessage(id || digits + '@c.us', String(text).slice(0, 3800));
 }
-async function sendImageTo(to, filePath, caption) {   // e.g. passport sheet preview (control.json)
+async function sendImageTo(to, filePath, caption, dedupe) {   // e.g. passport sheet preview (control.json)
+  if (dedupe) { // persistent dedupe: same preview never sent twice, even after restart
+    const f = path.join(DIR, 'sent-dedupe.json'); let seen = {};
+    try { seen = JSON.parse(fs.readFileSync(f, 'utf8')); } catch {}
+    if (seen[dedupe]) { log('⏭️ duplicate send-image skipped:', dedupe); return; }
+    seen[dedupe] = Date.now();
+    const keys = Object.keys(seen); if (keys.length > 200) keys.slice(0, keys.length - 200).forEach(k => delete seen[k]);
+    try { fs.writeFileSync(f, JSON.stringify(seen)); } catch {}
+  }
   if (!waClient || waState !== 'ready') throw new Error('WhatsApp is not connected');
   const { MessageMedia } = require('./wa-baileys');
   const buf = fs.readFileSync(filePath);
@@ -703,7 +711,7 @@ async function pollControl() {
     }
     else if (c.action === 'wa-off') { waEnabled=false; try{if(waClient)await waClient.destroy();}catch{} waClient=null; waStarted=false; waState='off'; waStage='off'; pairingCode=''; writeStatusFile(); }
     else if (c.action === 'send') await sendToNumber(c.to, c.text || '');
-    else if (c.action === 'send-image') await sendImageTo(c.to, c.path, c.caption || '');
+    else if (c.action === 'send-image') await sendImageTo(c.to, c.path, c.caption || '', c.dedupe || '');
     else if (c.action === 'stop') {
       lastControl = { id: c.id, action: c.action, ok: true, at: Date.now() };
       await postStatus('stopped', '');

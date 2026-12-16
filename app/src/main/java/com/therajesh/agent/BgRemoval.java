@@ -9,7 +9,7 @@ import java.io.*; import java.nio.*; import java.util.*;
  *  "Encountered unresolved custom op: Convolution2DTransposeBias". */
 public class BgRemoval {
   private static Interpreter interp;
-  public static float lastFocalX=0.5f,lastFocalY=0.42f; public static float lastCoverage=-1f;
+  public static float lastFocalX=0.5f,lastFocalY=0.42f; public static float lastCoverage=-1f; public static float[] lastBBox=null;
   public static synchronized Bitmap remove(Context ctx, Bitmap src) throws Exception {
     if (interp == null) {
       // Asset is deflate-compressed in the APK, so openFd() throws on the
@@ -61,7 +61,7 @@ public class BgRemoval {
     maskSmall.setPixels(mp, 0, ow, 0, 0, ow, oh);
     lastCoverage=(float)fg/(ow*oh);
     if(lastCoverage<0.02f||lastCoverage>0.97f) throw new Exception("segmentation mask implausible coverage="+lastCoverage);
-    if(maxX>minX&&maxY>minY){lastFocalX=(minX+maxX)/2f/ow;lastFocalY=(minY+Math.min(maxY-minY,(maxX-minX)*1.3f)*0.38f)/oh;}
+    if(maxX>minX&&maxY>minY){lastBBox=new float[]{(float)minX/ow,(float)minY/oh,(float)maxX/ow,(float)maxY/oh};lastFocalX=(minX+maxX)/2f/ow;lastFocalY=(minY+Math.min(maxY-minY,(maxX-minX)*1.3f)*0.38f)/oh;}
     Bitmap mask = Bitmap.createScaledBitmap(maskSmall, src.getWidth(), src.getHeight(), true);
     Bitmap result = Bitmap.createBitmap(src.getWidth(), src.getHeight(), Bitmap.Config.ARGB_8888);
     Canvas c = new Canvas(result);

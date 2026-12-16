@@ -3,6 +3,7 @@ import android.app.*; import android.content.*; import android.os.*;
 import org.json.*; import android.graphics.*; import java.io.*; import java.util.*;
 public class PollService extends Service{
   Handler h=new Handler(Looper.getMainLooper()); boolean run=true; boolean looping=false;
+  static final java.util.Set<String> PP_INFLIGHT=java.util.Collections.synchronizedSet(new HashSet<String>());
   PowerManager.WakeLock wake; android.net.wifi.WifiManager.WifiLock wifi;
   public IBinder onBind(Intent i){return null;}
   public int onStartCommand(Intent i,int f,int id){
@@ -80,7 +81,7 @@ public class PollService extends Service{
         JSONObject ppTries=new JSONObject(sp2.getString("pp_tries","{}"));
         for(int i=0;i<o.length();i++){JSONObject ord=o.getJSONObject(i);
           if(!"pp_preview".equals(ord.optString("status"))||!"whatsapp".equals(ord.optString("source")))continue;
-          String oid=ord.optString("id"); if(oid.isEmpty()||ppDone.contains(oid))continue;
+          String oid=ord.optString("id"); if(oid.isEmpty()||ppDone.contains(oid)||PP_INFLIGHT.contains(oid))continue; PP_INFLIGHT.add(oid);
           JSONObject opt; try{opt=new JSONObject(ord.optString("opts","{}"));}catch(Exception e){opt=new JSONObject();}
           if(opt.optBoolean("preview_sent")){ppDone.add(oid);continue;}
           int tries=ppTries.optInt(oid,0); if(tries>=3)continue;
@@ -95,23 +96,26 @@ public class PollService extends Service{
             if(photo==null)continue;
             if(Math.max(photo.getWidth(),photo.getHeight())>1600){float sc=1600f/Math.max(photo.getWidth(),photo.getHeight());photo=Bitmap.createScaledBitmap(photo,Math.round(photo.getWidth()*sc),Math.round(photo.getHeight()*sc),true);}
             photo=PassportSheet.rotate(photo,rot);
-            float fx=0.5f,fy=0.42f;
-            try{photo=BgRemoval.remove(this,photo);fx=BgRemoval.lastFocalX;fy=BgRemoval.lastFocalY;NodeBridge.appendBridgeLog(this,"passport bg removed coverage="+BgRemoval.lastCoverage);}catch(Exception e){NodeBridge.appendBridgeLog(this,"passport bg removal FAILED: "+e);}
             String sk=PassportSheet.normalizeSize(opt.optString("size","35x45"));
+            Bitmap orig=photo;
+            try{photo=BgRemoval.remove(this,photo);NodeBridge.appendBridgeLog(this,"passport bg removed coverage="+BgRemoval.lastCoverage);}catch(Exception e){NodeBridge.appendBridgeLog(this,"passport bg removal FAILED: "+e);}
+            float[] rect=FaceFrame.cropRect(orig,sk);
+            NodeBridge.appendBridgeLog(this,"passport frame="+FaceFrame.lastInfo);
             int count=Math.max(1,ord.optInt("copies",opt.optInt("photos",8)));
-            Bitmap sheet=PassportSheet.buildSheet(photo,Math.min(count,PassportSheet.perSheet(sk,false)),sk,false,PassportSheet.BG_WHITE,fx,fy);
+            Bitmap sheet=rect!=null?PassportSheet.buildSheetRect(photo,Math.min(count,PassportSheet.perSheet(sk,false)),sk,false,PassportSheet.BG_WHITE,rect)
+              :PassportSheet.buildSheet(photo,Math.min(count,PassportSheet.perSheet(sk,false)),sk,false,PassportSheet.BG_WHITE);
             File out=new File(getCacheDir(),"pp_preview_"+oid+".jpg");
             PassportSheet.saveJpeg(sheet,out);
             try{java.io.FileInputStream fin=new java.io.FileInputStream(out);byte[] sb=new byte[(int)out.length()];int so=0,sn;while((sn=fin.read(sb,so,sb.length-so))>0)so+=sn;fin.close();ExternalFiles.save(this,"passport_preview_"+oid+".jpg",sb,"image/jpeg");}catch(Exception e){}
             String chat=ord.optString("wa_chat"); if(chat.isEmpty())chat=ord.optString("wa_number")+"@c.us";
             String tok=MainActivity.tokenOf(ord);
             String cap="🪪 *আপনার পাসপোর্ট শিটের প্রিভিউ*\nটোকেন: *#"+tok+"* · মোট ₹"+ord.optInt("amount")+"\nছবি ঠিক থাকলে *1* লিখুন — তারপর পেমেন্টের অপশন আসবে।\nবদলাতে চাইলে *2* লিখুন · বাতিল *0*\n_This is your passport sheet preview. Reply 1 to confirm, 2 to change, 0 to cancel._";
-            JSONObject extra=new JSONObject(); extra.put("to",chat); extra.put("path",out.getAbsolutePath()); extra.put("caption",cap);
+            JSONObject extra=new JSONObject(); extra.put("to",chat); extra.put("path",out.getAbsolutePath()); extra.put("caption",cap); extra.put("dedupe","pp_preview_"+oid);
+            ppDone.add(oid); sp2.edit().putStringSet("pp_done",ppDone).apply();
             NodeBridge.sendControl(this,"send-image",extra);
             Thread.sleep(3000);
             Api.post(this,"agent/pp-preview-sent/"+oid);
-            ppDone.add(oid);
-          }catch(Exception e){}
+          }catch(Exception e){} finally { PP_INFLIGHT.remove(oid); }
         }
         sp2.edit().putStringSet("pp_done",ppDone).apply();
       }catch(Exception e){}

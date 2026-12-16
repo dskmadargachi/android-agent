@@ -113,6 +113,8 @@ public final class PassportSheet {
     }
 
     private static volatile BgRemover bgRemover;
+    private static final ThreadLocal<float[]> RECT=new ThreadLocal<float[]>();
+    public static Bitmap buildSheetRect(Bitmap photo,int count,String sizeKey,boolean a4,int bgColor,float[] rect){RECT.set(rect);try{return buildSheet(photo,count,sizeKey,a4,bgColor);}finally{RECT.remove();}}
 
     /** Install (or clear, with null) the process-wide background remover. Default: none. */
     public static void setBgRemover(BgRemover remover) { bgRemover = remover; }
@@ -307,7 +309,7 @@ public final class PassportSheet {
                 src = photo;   // never fail a print because background removal failed
             }
         }
-        float[] r = (focalX >= 0f && focalY >= 0f)
+        float[] r = RECT.get()!=null ? RECT.get() : (focalX >= 0f && focalY >= 0f)
                 ? cropRect(src.getWidth(), src.getHeight(), p[0], p[1], focalX, focalY)
                 : cropRect(src.getWidth(), src.getHeight(), p[0], p[1]);
         Bitmap out = Bitmap.createBitmap(p[0], p[1], Bitmap.Config.ARGB_8888);
