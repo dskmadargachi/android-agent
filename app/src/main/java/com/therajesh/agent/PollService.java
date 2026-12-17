@@ -152,8 +152,10 @@ public class PollService extends Service{
       body.put("agent","android"); body.put("bot_on",waOn);
       body.put("wa_state",waState); body.put("version",ver);
       // v2.28: LAN customer-upload URL (QR target) so the counter/website can
-      // show it; empty when stopped or off Wi-Fi, which clears any stale URL.
-      body.put("wifi_send",CustomerReceive.url());
+      // show it (Windows preferred server-side). Website contract: null when
+      // stopped or off Wi-Fi, so any stale URL is cleared.
+      String wifiSend=CustomerReceive.url();
+      body.put("wifi_send",wifiSend.isEmpty()?JSONObject.NULL:wifiSend);
       JSONObject r=new JSONObject(Api.postJson(this,"agent/presence",body.toString()));
       if(!r.optBoolean("ok"))throw new Exception("presence not ok");
       boolean pcOnline=r.optBoolean("pc_online",false);
