@@ -5,8 +5,12 @@ package com.therajesh.agent;
 // counter via the presence heartbeat's wifi_send URL) and upload files
 // straight from their phone browser — no internet, no app, no WhatsApp.
 //   GET  /?t=<token>                 Bengali + English upload page
-//   POST /upload?t=<token>&name=<f>  raw file body (page sends files one by
-//                                    one with per-file progress)
+//   POST /request?t=<token>&...      customer asks; owner must Accept in
+//                                    the Agent (card + notification) first
+//   GET  /status?t=<token>&s=<id>    pending / approved / rejected
+//   POST /upload?t=<token>&s=<id>&name=<f>
+//                                    raw file body, approved session only;
+//                                    Reject (or no Accept) = no files at all
 // Files save to Documents/Android Agent/RajeshShare/Customer.
 // Safety: per-start random token (constant-time compared), filename
 // sanitised (Bengali names kept), no file-size limit (streamed in 64 KB chunks,
@@ -24,6 +28,7 @@ public class CustomerReceive {
   public static final int MAX_FILES = 50;
   static final int NOTIF_PROGRESS = 47840;
   static final int NOTIF_DONE = 47841;
+  static final int NOTIF_REQUEST = 47845;
 
   public interface Listener { void onStatus(String text, int pct, boolean active); }
   static volatile Listener listener;
@@ -76,6 +81,21 @@ public class CustomerReceive {
             notifyDone(text);
           }
           public void onError(String message) { status(message, -1, false); }
+          public void onRequest(String id, String summary) {
+            status("Customer wants to send: " + summary
+                + " — Accept or Reject below", -1, false);
+            notifyRequest(id, summary);
+          }
+          public void onDecision(String id, boolean accept, String summary) {
+            try {
+              NotificationManager nm = notifMgr();
+              if (nm != null) nm.cancel(NOTIF_REQUEST);
+            } catch (Exception ignored) {}
+            status(accept
+                ? "Accepted — customer is sending: " + summary
+                : "Rejected — no files received from this customer",
+                -1, accept);
+          }
         });
     try {
       created.start();
@@ -104,6 +124,21 @@ public class CustomerReceive {
     String ip = WifiShare.localIp();
     if (ip.isEmpty()) return "";
     return "http://" + ip + ":" + PORT + "/?t=" + c.token;
+  }
+  /** Oldest pending customer request summary for the Agent card, or "". */
+  public static String pendingSummary() {
+    Core c = core; if (c == null) return "";
+    Core.Session s = c.pending(); return s == null ? "" : s.summary;
+  }
+  public static String pendingId() {
+    Core c = core; if (c == null) return "";
+    Core.Session s = c.pending(); return s == null ? "" : s.id;
+  }
+  /** Owner Accept/Reject. Reject = the customer page is told and no file
+   *  is ever accepted from that session. */
+  public static boolean decide(String id, boolean accept) {
+    Core c = core; if (c == null || id == null || id.isEmpty()) return false;
+    return c.decide(id, accept);
   }
   static String newToken() {
     byte[] b = new byte[12];               // 96-bit token, 24 hex chars
@@ -184,6 +219,33 @@ public class CustomerReceive {
     } catch (Exception ignored) {}
   }
 
+  static void notifyRequest(String id, String summary) {
+    try {
+      NotificationManager nm = notifMgr(); if (nm == null) return;
+      nm.notify(NOTIF_REQUEST, builder("customer_receive")
+          .setContentTitle("Customer wants to send files")
+          .setContentText(summary + " — Accept or Reject")
+          .setStyle(new Notification.BigTextStyle()
+              .bigText(summary + "\nAccept or Reject — nothing is received until you Accept."))
+          .setSmallIcon(android.R.drawable.stat_sys_download)
+          .setContentIntent(openIntent(47846, false))
+          .setAutoCancel(true)
+          .addAction(android.R.drawable.ic_menu_send, "Accept",
+              decideIntent(id, true, 47847))
+          .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Reject",
+              decideIntent(id, false, 47848))
+          .build());
+    } catch (Exception ignored) {}
+  }
+  static PendingIntent decideIntent(String id, boolean accept, int code) {
+    Intent i = new Intent(appCtx, ApprovalReceiver.class);
+    i.setAction("com.therajesh.agent.CUSTOMER_DECIDE");
+    i.putExtra("session", id);
+    i.putExtra("accept", accept);
+    return PendingIntent.getBroadcast(appCtx, code, i,
+        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+  }
+
   // ================= HTTP core (Android-free, JVM-testable) =================
   public static class Core {
     public interface Sink { String save(String name, File temp) throws Exception; }
@@ -191,14 +253,22 @@ public class CustomerReceive {
       void onProgress(String name, long done, long total);
       void onComplete(String name, long size, String where);
       void onError(String message);
+      void onRequest(String id, String summary);
+      void onDecision(String id, boolean accept, String summary);
     }
+    static class Session {
+      String id, summary, state = "pending"; // pending|approved|rejected|expired
+      long created = System.currentTimeMillis();
+      int acceptedFiles = 0;
+    }
+    static final long PENDING_MS = 5L * 60 * 1000;
+    final Map<String, Session> sessions =
+        Collections.synchronizedMap(new LinkedHashMap<String, Session>());
     final int port; final String token; final File tempDir;
     final Sink sink; final Events events;
     volatile ServerSocket server;
     volatile boolean running = false;
     final Semaphore uploadSlots = new Semaphore(4);
-    final java.util.concurrent.atomic.AtomicInteger accepted =
-        new java.util.concurrent.atomic.AtomicInteger(0);
 
     public Core(int port, String token, File tempDir, Sink sink, Events events) {
       this.port = port; this.token = token; this.tempDir = tempDir;
@@ -269,6 +339,12 @@ public class CustomerReceive {
         }
         if ("GET".equals(method) && ("/".equals(path) || "/index.html".equals(path))) {
           respond(out, 200, "text/html; charset=utf-8", uploadPage());
+        } else if ("POST".equals(method) && "/request".equals(path)) {
+          handleRequest(out, params);
+        } else if ("GET".equals(method) && "/status".equals(path)) {
+          Session s = session(params.get("s"));
+          respond(out, 200, "application/json; charset=utf-8",
+              "{\"ok\":true,\"state\":\"" + (s == null ? "unknown" : s.state) + "\"}");
         } else if ("POST".equals(method) && "/upload".equals(path)) {
           handleUpload(in, out, headers, params);
         } else {
@@ -280,15 +356,77 @@ public class CustomerReceive {
         try { sock.close(); } catch (Exception ignored) {}
       }
     }
+    Session session(String id) {
+      if (id == null) return null;
+      Session s = sessions.get(id);
+      if (s != null && "pending".equals(s.state)
+          && System.currentTimeMillis() - s.created > PENDING_MS)
+        s.state = "expired";
+      return s;
+    }
+    public Session pending() {
+      synchronized (sessions) {
+        for (Session s : sessions.values()) {
+          session(s.id);
+          if ("pending".equals(s.state)) return s;
+        }
+      }
+      return null;
+    }
+    public boolean decide(String id, boolean accept) {
+      Session s = session(id);
+      if (s == null || !"pending".equals(s.state)) return false;
+      s.state = accept ? "approved" : "rejected";
+      events.onDecision(s.id, accept, s.summary);
+      return true;
+    }
+    void handleRequest(OutputStream out, Map<String, String> params)
+        throws Exception {
+      int count = 0; long total = 0;
+      try { count = Integer.parseInt(params.get("files")); } catch (Exception ignored) {}
+      try { total = Long.parseLong(params.get("total")); } catch (Exception ignored) {}
+      String names = params.get("names") == null ? "" : params.get("names");
+      StringBuilder clean = new StringBuilder();
+      for (int i = 0; i < names.length() && clean.length() < 300; i++) {
+        char ch = names.charAt(i);
+        clean.append(ch < 0x20 || ch == 0x7F ? ' ' : ch);
+      }
+      Session s = new Session();
+      byte[] b = new byte[12];
+      new SecureRandom().nextBytes(b);
+      StringBuilder id = new StringBuilder();
+      for (byte v : b) id.append(String.format(Locale.US, "%02x", v & 0xff));
+      s.id = id.toString();
+      s.summary = Math.max(1, count) + " file(s), " + fmtSize(total)
+          + (clean.length() > 0 ? " \u2014 " + clean.toString().trim() : "");
+      sessions.put(s.id, s);
+      events.onRequest(s.id, s.summary);
+      respond(out, 200, "application/json; charset=utf-8",
+          "{\"ok\":true,\"session\":\"" + s.id + "\",\"state\":\"pending\"}");
+    }
+    static String fmtSize(long n) {
+      if (n < 1024) return n + " B";
+      if (n < 1048576) return String.format(Locale.US, "%.1f KB", n / 1024.0);
+      if (n < 1073741824L) return String.format(Locale.US, "%.1f MB", n / 1048576.0);
+      return String.format(Locale.US, "%.2f GB", n / 1073741824.0);
+    }
     void handleUpload(BufferedInputStream in, OutputStream out,
                       Map<String, String> headers, Map<String, String> params)
         throws Exception {
+      Session sess = session(params.get("s"));
+      if (sess == null || !"approved".equals(sess.state)) {
+        respond(out, 403, "application/json; charset=utf-8",
+            "{\"ok\":false,\"state\":\""
+                + (sess == null ? "unknown" : sess.state)
+                + "\",\"error\":\"Waiting for counter approval\"}");
+        return;
+      }
       String name = sanitize(params.get("name"));
       long length;
       try { length = Long.parseLong(headers.get("content-length")); }
       catch (Exception e) { respond(out, 411, "text/plain", "Content-Length required"); return; }
       if (length < 0) { respond(out, 400, "text/plain", "Bad length"); return; }
-      if (accepted.get() >= MAX_FILES) {
+      if (sess.acceptedFiles >= MAX_FILES) {
         respond(out, 429, "application/json",
             "{\"ok\":false,\"error\":\"Too many files — please ask at the counter\"}");
         return;
@@ -323,7 +461,7 @@ public class CustomerReceive {
           fos.flush(); fos.getFD().sync();
         } finally { fos.close(); }
         String where = sink.save(name, temp);
-        accepted.incrementAndGet();
+        sess.acceptedFiles++;
         events.onComplete(name, length, where);
         respond(out, 200, "application/json; charset=utf-8",
             "{\"ok\":true,\"name\":" + jsonString(name)
@@ -460,31 +598,35 @@ public class CustomerReceive {
           + ";font-weight:800;cursor:pointer;box-shadow:0 10px 24px rgba(234,88,12,.3)}.bigbtn:active{transform:scale(.99)}"
           + ".bigbtn:disabled{background:#d6d0c8;box-shadow:none;cursor:default}#done{display:none;text-align:center;backgr"
           + "ound:var(--okbg);color:var(--ok);border:1px solid rgba(21,128,61,.25);border-radius:18px;padding:18px;margin-t"
-          + "op:16px;font-size:17px;font-weight:800}#done small{display:block;font-weight:600;margin-top:3px}.step{display:"
-          + "flex;gap:13px;padding:11px 0;border-top:1px dashed var(--line)}.step:first-of-type{border-top:0;padding-top:2p"
-          + "x}.num{width:34px;height:34px;flex:none;border-radius:12px;background:var(--soft);color:var(--ord);display:gri"
-          + "d;place-items:center;font-weight:800}.step b{display:block}.step p{color:var(--mut);font-size:15px}.foot{text-"
-          + "align:center;color:var(--mut);font-size:14px;margin-top:24px;line-height:1.7}@media(max-width:420px){.hero h1{"
-          + "font-size:26px}}</style></head><body><header class=\"top\"><span class=\"logo\"><svg width=\"20\" height=\"20\" viewBo"
-          + "x=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\"><path d=\"M2.5 9a15 1"
-          + "5 0 0 1 19 0M5.5 12.5a10.5 10.5 0 0 1 13 0M8.6 16a6 6 0 0 1 6.8 0\"/><circle cx=\"12\" cy=\"19.4\" r=\"1.3\" fill=\"cu"
-          + "rrentColor\" stroke=\"none\"/></svg></span><span><b>rajeshshop.in</b><small>Digital Seva Kendra</small></span><sp"
-          + "an class=\"sp\"></span><button class=\"lang\" id=\"langBtn\" type=\"button\">English</button></header><main class=\"wra"
-          + "p\"><section class=\"hero\"><div class=\"ic\" aria-hidden=\"true\"><svg width=\"42\" height=\"42\" viewBox=\"0 0 24 24\" fi"
-          + "ll=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><path d=\"M2.5 9a15 15 0 0 1 19 0M5.5 1"
-          + "2.5a10.5 10.5 0 0 1 13 0M8.6 16a6 6 0 0 1 6.8 0\"/><circle cx=\"12\" cy=\"19.4\" r=\"1.3\" fill=\"currentColor\" stroke"
-          + "=\"none\"/></svg></div><h1 data-bn=\"লিংকটি আর কাজ করছে না\" data-en=\"This link has expired\">লিংকটি আর কাজ করছে না"
-          + "</h1><p data-bn=\"কাউন্টারে নতুন QR কোড স্ক্যান করুন, তারপর ফাইল পাঠান।\" data-en=\"Please scan the new QR at the"
-          + " counter, then send your file.\">কাউন্টারে নতুন QR কোড স্ক্যান করুন, তারপর ফাইল পাঠান।</p></section><p class=\"f"
-          + "oot\"><span data-bn=\"কার্তিক মন্দিরের বিপরীতে, মাদারগাছি, করণদিঘি, উত্তর দিনাজপুর, পশ্চিমবঙ্গ ৭৩৩২১৫\" data-en=\""
-          + "Opposite Kartik Mandir, Madargachi, Karandighi, Uttar Dinajpur, West Bengal 733215\">কার্তিক মন্দিরের বিপরীতে, "
-          + "মাদারগাছি, করণদিঘি, উত্তর দিনাজপুর, পশ্চিমবঙ্গ ৭৩৩২১৫</span><br><span data-bn=\"প্রতিদিন সকাল ৭:৩০ – রাত ৮টা\" d"
-          + "ata-en=\"Open daily 7:30 AM – 8 PM\">প্রতিদিন সকাল ৭:৩০ – রাত ৮টা</span></p></main><script>(function(){var lang="
-          + "'bn';try{lang=localStorage.getItem('site-lang')==='en'?'en':'bn'}catch(e){}function apply(){document.documentE"
-          + "lement.lang=lang;document.querySelectorAll('[data-bn]').forEach(function(el){var v=el.getAttribute('data-'+lan"
-          + "g);if(v)el.textContent=v});document.getElementById('langBtn').textContent=lang==='bn'?'English':'বাংলা'}docume"
-          + "nt.getElementById('langBtn').addEventListener('click',function(){lang=lang==='bn'?'en':'bn';try{localStorage.s"
-          + "etItem('site-lang',lang)}catch(e){}apply()});apply();})();</script></body></html>";
+          + "op:16px;font-size:17px;font-weight:800}#done small{display:block;font-weight:600;margin-top:3px}#notice{displa"
+          + "y:none;text-align:center;border-radius:18px;padding:18px;margin-top:16px;font-size:17px;font-weight:800}#notic"
+          + "e.wait{display:block;background:var(--soft);color:var(--ord);border:1px solid var(--or)}#notice.bad{display:bl"
+          + "ock;background:var(--badbg);color:var(--bad);border:1px solid rgba(185,28,28,.3)}#notice small{display:block;f"
+          + "ont-weight:600;margin-top:3px}.step{display:flex;gap:13px;padding:11px 0;border-top:1px dashed var(--line)}.st"
+          + "ep:first-of-type{border-top:0;padding-top:2px}.num{width:34px;height:34px;flex:none;border-radius:12px;backgro"
+          + "und:var(--soft);color:var(--ord);display:grid;place-items:center;font-weight:800}.step b{display:block}.step p"
+          + "{color:var(--mut);font-size:15px}.foot{text-align:center;color:var(--mut);font-size:14px;margin-top:24px;line-"
+          + "height:1.7}@media(max-width:420px){.hero h1{font-size:26px}}</style></head><body><header class=\"top\"><span cla"
+          + "ss=\"logo\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\""
+          + " stroke-linecap=\"round\"><path d=\"M2.5 9a15 15 0 0 1 19 0M5.5 12.5a10.5 10.5 0 0 1 13 0M8.6 16a6 6 0 0 1 6.8 0\""
+          + "/><circle cx=\"12\" cy=\"19.4\" r=\"1.3\" fill=\"currentColor\" stroke=\"none\"/></svg></span><span><b>rajeshshop.in</b>"
+          + "<small>Digital Seva Kendra</small></span><span class=\"sp\"></span><button class=\"lang\" id=\"langBtn\" type=\"butto"
+          + "n\">English</button></header><main class=\"wrap\"><section class=\"hero\"><div class=\"ic\" aria-hidden=\"true\"><svg w"
+          + "idth=\"42\" height=\"42\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"r"
+          + "ound\"><path d=\"M2.5 9a15 15 0 0 1 19 0M5.5 12.5a10.5 10.5 0 0 1 13 0M8.6 16a6 6 0 0 1 6.8 0\"/><circle cx=\"12\" "
+          + "cy=\"19.4\" r=\"1.3\" fill=\"currentColor\" stroke=\"none\"/></svg></div><h1 data-bn=\"লিংকটি আর কাজ করছে না\" data-en=\""
+          + "This link has expired\">লিংকটি আর কাজ করছে না</h1><p data-bn=\"কাউন্টারে নতুন QR কোড স্ক্যান করুন, তারপর ফাইল পা"
+          + "ঠান।\" data-en=\"Please scan the new QR at the counter, then send your file.\">কাউন্টারে নতুন QR কোড স্ক্যান করুন"
+          + ", তারপর ফাইল পাঠান।</p></section><p class=\"foot\"><span data-bn=\"কার্তিক মন্দিরের বিপরীতে, মাদারগাছি, করণদিঘি, "
+          + "উত্তর দিনাজপুর, পশ্চিমবঙ্গ ৭৩৩২১৫\" data-en=\"Opposite Kartik Mandir, Madargachi, Karandighi, Uttar Dinajpur, We"
+          + "st Bengal 733215\">কার্তিক মন্দিরের বিপরীতে, মাদারগাছি, করণদিঘি, উত্তর দিনাজপুর, পশ্চিমবঙ্গ ৭৩৩২১৫</span><br><s"
+          + "pan data-bn=\"প্রতিদিন সকাল ৭:৩০ – রাত ৮টা\" data-en=\"Open daily 7:30 AM – 8 PM\">প্রতিদিন সকাল ৭:৩০ – রাত ৮টা</s"
+          + "pan></p></main><script>(function(){var lang='bn';try{lang=localStorage.getItem('site-lang')==='en'?'en':'bn'}c"
+          + "atch(e){}function apply(){document.documentElement.lang=lang;document.querySelectorAll('[data-bn]').forEach(fu"
+          + "nction(el){var v=el.getAttribute('data-'+lang);if(v)el.textContent=v});document.getElementById('langBtn').text"
+          + "Content=lang==='bn'?'English':'বাংলা'}document.getElementById('langBtn').addEventListener('click',function(){l"
+          + "ang=lang==='bn'?'en':'bn';try{localStorage.setItem('site-lang',lang)}catch(e){}apply()});apply();})();</script"
+          + "></body></html>";
     }
     static String uploadPage() {
       return
@@ -523,91 +665,121 @@ public class CustomerReceive {
           + "ont-size:18px;font-weight:800;cursor:pointer;box-shadow:0 10px 24px rgba(234,88,12,.3)}.bigbtn:active{transfor"
           + "m:scale(.99)}.bigbtn:disabled{background:#d6d0c8;box-shadow:none;cursor:default}#done{display:none;text-align:"
           + "center;background:var(--okbg);color:var(--ok);border:1px solid rgba(21,128,61,.25);border-radius:18px;padding:"
-          + "18px;margin-top:16px;font-size:17px;font-weight:800}#done small{display:block;font-weight:600;margin-top:3px}."
-          + "step{display:flex;gap:13px;padding:11px 0;border-top:1px dashed var(--line)}.step:first-of-type{border-top:0;p"
-          + "adding-top:2px}.num{width:34px;height:34px;flex:none;border-radius:12px;background:var(--soft);color:var(--ord"
-          + ");display:grid;place-items:center;font-weight:800}.step b{display:block}.step p{color:var(--mut);font-size:15p"
-          + "x}.foot{text-align:center;color:var(--mut);font-size:14px;margin-top:24px;line-height:1.7}@media(max-width:420"
-          + "px){.hero h1{font-size:26px}}</style></head><body><header class=\"top\"><span class=\"logo\"><svg width=\"20\" heigh"
-          + "t=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\"><path d"
-          + "=\"M2.5 9a15 15 0 0 1 19 0M5.5 12.5a10.5 10.5 0 0 1 13 0M8.6 16a6 6 0 0 1 6.8 0\"/><circle cx=\"12\" cy=\"19.4\" r=\""
-          + "1.3\" fill=\"currentColor\" stroke=\"none\"/></svg></span><span><b>rajeshshop.in</b><small>Digital Seva Kendra</sma"
-          + "ll></span><span class=\"sp\"></span><button class=\"lang\" id=\"langBtn\" type=\"button\">English</button></header><ma"
-          + "in class=\"wrap\"><section class=\"hero\"><div class=\"ic\" aria-hidden=\"true\"><svg width=\"42\" height=\"42\" viewBox=\""
-          + "0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><path d=\"M2.5 9a15 15 0 0"
-          + " 1 19 0M5.5 12.5a10.5 10.5 0 0 1 13 0M8.6 16a6 6 0 0 1 6.8 0\"/><circle cx=\"12\" cy=\"19.4\" r=\"1.3\" fill=\"current"
-          + "Color\" stroke=\"none\"/></svg></div><h1>Wi-Fi Send</h1><p data-bn=\"দোকানের Wi-Fi দিয়ে সরাসরি ফাইল পাঠান — ইন্টা"
-          + "রনেট ছাড়াই, খুব তাড়াতাড়ি প্রিন্ট হবে।\" data-en=\"Send your file directly over the shop Wi-Fi — no internet n"
-          + "eeded, printing is much faster.\">দোকানের Wi-Fi দিয়ে সরাসরি ফাইল পাঠান — ইন্টারনেট ছাড়াই, খুব তাড়াতাড়ি প্রি"
-          + "ন্ট হবে।</p></section><section class=\"card\" aria-live=\"polite\"><div class=\"status\"><span class=\"dot\"></span><d"
-          + "iv><b data-bn=\"শপের Wi-Fi-তে যুক্ত আছেন\" data-en=\"You are on the shop Wi-Fi\">শপের Wi-Fi-তে যুক্ত আছেন</b><p da"
-          + "ta-bn=\"ফাইল সরাসরি কাউন্টারে যাবে। ফাইলের সাইজের কোনো সীমা নেই। পাঠানো শেষ না হওয়া পর্যন্ত একই Wi-Fi-তে থাকুন"
-          + "।\" data-en=\"Files go straight to the counter. No size limit. Stay on the same Wi-Fi until sending finishes.\">ফ"
-          + "াইল সরাসরি কাউন্টারে যাবে। ফাইলের সাইজের কোনো সীমা নেই। পাঠানো শেষ না হওয়া পর্যন্ত একই Wi-Fi-তে থাকুন।</p></d"
-          + "iv></div></section><section class=\"card\"><h2 data-bn=\"ফাইল বেছে পাঠান\" data-en=\"Choose files and send\">ফাইল বে"
-          + "ছে পাঠান</h2><label class=\"pick\" for=\"files\"><span class=\"pic\"><svg width=\"28\" height=\"28\" viewBox=\"0 0 24 24\""
-          + " fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\""
-          + "M12 16V4m0 0-5 5m5-5 5 5\"/><path d=\"M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3\"/></svg></span><b data-bn=\"ফাইল "
-          + "বেছে নিন\" data-en=\"Choose file(s)\">ফাইল বেছে নিন</b><span data-bn=\"ছবি, PDF, ডকুমেন্ট — একসাথে অনেকগুলোও হবে\" "
-          + "data-en=\"Photos, PDF, documents — many at once is fine\">ছবি, PDF, ডকুমেন্ট — একসাথে অনেকগুলোও হবে</span></labe"
-          + "l><input id=\"files\" type=\"file\" multiple><div id=\"list\"></div><button class=\"bigbtn\" id=\"send\" type=\"button\" d"
-          + "isabled><span id=\"sendTxt\">পাঠান</span><svg width=\"21\" height=\"21\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"cur"
-          + "rentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 12"
-          + "h15m0 0-6-6m6 6-6 6\"/></svg></button><div id=\"done\"><span data-bn=\"হয়ে গেছে ✓\" data-en=\"Complete ✓\">হয়ে গেছে"
-          + " ✓</span><small data-bn=\"কাউন্টারে বলুন — আপনার ফাইল পৌঁছে গেছে।\" data-en=\"Please tell the counter — your file"
-          + " has arrived.\">কাউন্টারে বলুন — আপনার ফাইল পৌঁছে গেছে।</small></div></section><section class=\"card\"><h2 data-b"
-          + "n=\"কীভাবে পাঠাবেন\" data-en=\"How to send\">কীভাবে পাঠাবেন</h2><div class=\"step\"><span class=\"num\" data-bn=\"১\" da"
-          + "ta-en=\"1\">১</span><div><b data-bn=\"ফাইল বেছে নিন\" data-en=\"Choose your file\">ফাইল বেছে নিন</b><p data-bn=\"PDF "
-          + "বা ছবি বেছে নিন — একসাথে অনেকগুলোও পাঠানো যাবে।\" data-en=\"Pick a PDF or photo — you can send many at once.\">PD"
-          + "F বা ছবি বেছে নিন — একসাথে অনেকগুলোও পাঠানো যাবে।</p></div></div><div class=\"step\"><span class=\"num\" data-bn=\""
-          + "২\" data-en=\"2\">২</span><div><b data-bn=\"পাঠান বোতামে চাপ দিন\" data-en=\"Tap Send\">পাঠান বোতামে চাপ দিন</b><p da"
-          + "ta-bn=\"প্রতিটি ফাইলের অগ্রগতি এখানেই দেখতে পাবেন।\" data-en=\"You will see the progress of every file here.\">প্র"
-          + "তিটি ফাইলের অগ্রগতি এখানেই দেখতে পাবেন।</p></div></div><div class=\"step\"><span class=\"num\" data-bn=\"৩\" data-en"
-          + "=\"3\">৩</span><div><b data-bn=\"কাউন্টারে বলুন\" data-en=\"Tell the counter\">কাউন্টারে বলুন</b><p data-bn=\"হয়ে গে"
-          + "ছে দেখালে কাউন্টারে বললেই প্রিন্ট পেয়ে যাবেন।\" data-en=\"When it shows Complete, tell the counter to collect y"
-          + "our print.\">হয়ে গেছে দেখালে কাউন্টারে বললেই প্রিন্ট পেয়ে যাবেন।</p></div></div></section><p class=\"foot\"><sp"
-          + "an data-bn=\"কার্তিক মন্দিরের বিপরীতে, মাদারগাছি, করণদিঘি, উত্তর দিনাজপুর, পশ্চিমবঙ্গ ৭৩৩২১৫\" data-en=\"Opposite"
-          + " Kartik Mandir, Madargachi, Karandighi, Uttar Dinajpur, West Bengal 733215\">কার্তিক মন্দিরের বিপরীতে, মাদারগাছ"
-          + "ি, করণদিঘি, উত্তর দিনাজপুর, পশ্চিমবঙ্গ ৭৩৩২১৫</span><br><span data-bn=\"প্রতিদিন সকাল ৭:৩০ – রাত ৮টা\" data-en=\""
-          + "Open daily 7:30 AM – 8 PM\">প্রতিদিন সকাল ৭:৩০ – রাত ৮টা</span></p></main><script>(function(){var lang='bn';try"
-          + "{lang=localStorage.getItem('site-lang')==='en'?'en':'bn'}catch(e){}var $=function(id){return document.getEleme"
-          + "ntById(id)};var token=new URLSearchParams(location.search).get('t')||'';var input=$('files'),list=$('list'),se"
-          + "nd=$('send'),doneBox=$('done'),sendTxt=$('sendTxt');var items=[],sending=false,finished=false;var T={ wait:{bn"
-          + ":'পাঠানোর জন্য তৈরি',en:'Ready to send'}, sending:{bn:'পাঠানো হচ্ছে… ',en:'Sending… '}, done:{bn:'\\u2713 হয়ে "
-          + "গেছে — 100%',en:'\\u2713 Complete — 100%'}, error:{bn:'হয়নি — আবার চেষ্টা করুন',en:'Failed — please try again'"
-          + "}, lost:{bn:'সংযোগ ছিন্ন — একই Wi-Fi-তে থেকে আবার পাঠান',en:'Connection lost — stay on the same Wi-Fi and send"
-          + " again'}, send:{bn:'পাঠান',en:'Send'}, busy:{bn:'পাঠানো হচ্ছে…',en:'Sending…'}, again:{bn:'আবার পাঠান',en:'Sen"
-          + "d again'}, complete:{bn:'হয়ে গেছে \\u2713',en:'Complete \\u2713'}};function fmt(n){if(n<1024)return n+' B';if(n"
-          + "<1048576)return (n/1024).toFixed(1)+' KB';return (n/1048576).toFixed(1)+' MB'}function renderItem(it){ it.name"
-          + "El.textContent=it.file.name; it.sizeEl.textContent=' '+fmt(it.file.size); it.fill.style.width=(it.state==='don"
-          + "e'?100:it.pct)+'%'; it.fill.className='fill'+(it.state==='done'?' done':''); var s=T[it.state][lang]+(it.state"
-          + "==='sending'?it.pct+'%':''); it.statEl.textContent=s; it.statEl.className='fstat'+(it.state==='done'?' ok':(it"
-          + ".state==='error'||it.state==='lost')?' err':'');}function renderSend(){ sendTxt.textContent=sending?T.busy[lan"
-          + "g]:(finished&&items.length&&items.every(function(i){return i.state==='done'})?T.complete[lang]:(finished?T.aga"
-          + "in[lang]:T.send[lang])); send.disabled=sending||items.length===0||(finished&&items.every(function(i){return i."
-          + "state==='done'}));}function applyLang(){ document.documentElement.lang=lang; document.querySelectorAll('[data-"
-          + "bn]').forEach(function(el){var v=el.getAttribute('data-'+lang);if(v)el.textContent=v}); $('langBtn').textConte"
-          + "nt=lang==='bn'?'English':'বাংলা'; items.forEach(renderItem);renderSend();}$('langBtn').addEventListener('click"
-          + "',function(){lang=lang==='bn'?'en':'bn';try{localStorage.setItem('site-lang',lang)}catch(e){}applyLang()});inp"
-          + "ut.addEventListener('change',function(){ items=[];list.innerHTML='';finished=false;doneBox.style.display='none"
-          + "'; for(var i=0;i<input.files.length;i++){(function(f){  var row=document.createElement('div');row.className='f"
-          + "ile';  var head=document.createElement('div');  var nameEl=document.createElement('span');nameEl.className='fn"
-          + "ame';  var sizeEl=document.createElement('span');sizeEl.className='fsize';  head.appendChild(nameEl);head.appe"
-          + "ndChild(sizeEl);  var bar=document.createElement('div');bar.className='bar';  var fill=document.createElement("
-          + "'div');fill.className='fill';bar.appendChild(fill);  var statEl=document.createElement('div');statEl.className"
-          + "='fstat';  row.appendChild(head);row.appendChild(bar);row.appendChild(statEl);  list.appendChild(row);  var it"
-          + "={file:f,nameEl:nameEl,sizeEl:sizeEl,fill:fill,statEl:statEl,state:'wait',pct:0};  items.push(it);renderItem(i"
-          + "t); })(input.files[i]);} renderSend();});function uploadOne(it){return new Promise(function(resolve){ it.state"
-          + "='sending';it.pct=0;renderItem(it); var xhr=new XMLHttpRequest(); xhr.open('POST','/upload?t='+encodeURICompon"
-          + "ent(token)+'&name='+encodeURIComponent(it.file.name)); xhr.upload.onprogress=function(e){if(e.lengthComputable"
-          + "){it.pct=Math.round(e.loaded*100/e.total);renderItem(it)}}; xhr.onload=function(){  var ok=false;try{ok=JSON.p"
-          + "arse(xhr.responseText).ok}catch(e){}  it.state=(xhr.status===200&&ok)?'done':'error';  if(it.state==='done')it"
-          + ".pct=100;  renderItem(it);resolve(); }; xhr.onerror=function(){it.state='lost';renderItem(it);resolve()}; xhr."
-          + "send(it.file);});}send.addEventListener('click',function(){ if(sending||!items.length)return; sending=true;fin"
-          + "ished=false;doneBox.style.display='none';renderSend(); var chain=Promise.resolve(); items.forEach(function(it)"
-          + "{if(it.state!=='done')chain=chain.then(function(){return uploadOne(it)})}); chain.then(function(){  sending=fa"
-          + "lse;finished=true;  var allDone=items.length&&items.every(function(it){return it.state==='done'});  if(allDone"
-          + ")doneBox.style.display='block';  renderSend(); });});applyLang();})();</script></body></html>";
+          + "18px;margin-top:16px;font-size:17px;font-weight:800}#done small{display:block;font-weight:600;margin-top:3px}#"
+          + "notice{display:none;text-align:center;border-radius:18px;padding:18px;margin-top:16px;font-size:17px;font-weig"
+          + "ht:800}#notice.wait{display:block;background:var(--soft);color:var(--ord);border:1px solid var(--or)}#notice.b"
+          + "ad{display:block;background:var(--badbg);color:var(--bad);border:1px solid rgba(185,28,28,.3)}#notice small{di"
+          + "splay:block;font-weight:600;margin-top:3px}.step{display:flex;gap:13px;padding:11px 0;border-top:1px dashed va"
+          + "r(--line)}.step:first-of-type{border-top:0;padding-top:2px}.num{width:34px;height:34px;flex:none;border-radius"
+          + ":12px;background:var(--soft);color:var(--ord);display:grid;place-items:center;font-weight:800}.step b{display:"
+          + "block}.step p{color:var(--mut);font-size:15px}.foot{text-align:center;color:var(--mut);font-size:14px;margin-t"
+          + "op:24px;line-height:1.7}@media(max-width:420px){.hero h1{font-size:26px}}</style></head><body><header class=\"t"
+          + "op\"><span class=\"logo\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" strok"
+          + "e-width=\"2.2\" stroke-linecap=\"round\"><path d=\"M2.5 9a15 15 0 0 1 19 0M5.5 12.5a10.5 10.5 0 0 1 13 0M8.6 16a6 6"
+          + " 0 0 1 6.8 0\"/><circle cx=\"12\" cy=\"19.4\" r=\"1.3\" fill=\"currentColor\" stroke=\"none\"/></svg></span><span><b>raje"
+          + "shshop.in</b><small>Digital Seva Kendra</small></span><span class=\"sp\"></span><button class=\"lang\" id=\"langBtn"
+          + "\" type=\"button\">English</button></header><main class=\"wrap\"><section class=\"hero\"><div class=\"ic\" aria-hidden="
+          + "\"true\"><svg width=\"42\" height=\"42\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stro"
+          + "ke-linecap=\"round\"><path d=\"M2.5 9a15 15 0 0 1 19 0M5.5 12.5a10.5 10.5 0 0 1 13 0M8.6 16a6 6 0 0 1 6.8 0\"/><ci"
+          + "rcle cx=\"12\" cy=\"19.4\" r=\"1.3\" fill=\"currentColor\" stroke=\"none\"/></svg></div><h1>Wi-Fi Send</h1><p data-bn=\"দ"
+          + "োকানের Wi-Fi দিয়ে সরাসরি ফাইল পাঠান — ইন্টারনেট ছাড়াই, খুব তাড়াতাড়ি প্রিন্ট হবে।\" data-en=\"Send your file "
+          + "directly over the shop Wi-Fi — no internet needed, printing is much faster.\">দোকানের Wi-Fi দিয়ে সরাসরি ফাইল প"
+          + "াঠান — ইন্টারনেট ছাড়াই, খুব তাড়াতাড়ি প্রিন্ট হবে।</p></section><section class=\"card\" aria-live=\"polite\"><di"
+          + "v class=\"status\"><span class=\"dot\"></span><div><b data-bn=\"শপের Wi-Fi-তে যুক্ত আছেন\" data-en=\"You are on the s"
+          + "hop Wi-Fi\">শপের Wi-Fi-তে যুক্ত আছেন</b><p data-bn=\"কাউন্টার Accept করলেই ফাইল সরাসরি যাবে। ফাইলের সাইজের কোনো "
+          + "সীমা নেই। পাঠানো শেষ না হওয়া পর্যন্ত একই Wi-Fi-তে থাকুন।\" data-en=\"Files go straight to the counter once they"
+          + " Accept. No size limit. Stay on the same Wi-Fi until sending finishes.\">ফাইল সরাসরি কাউন্টারে যাবে। ফাইলের সাই"
+          + "জের কোনো সীমা নেই। পাঠানো শেষ না হওয়া পর্যন্ত একই Wi-Fi-তে থাকুন।</p></div></div></section><section class=\"ca"
+          + "rd\"><h2 data-bn=\"ফাইল বেছে পাঠান\" data-en=\"Choose files and send\">ফাইল বেছে পাঠান</h2><label class=\"pick\" for="
+          + "\"files\"><span class=\"pic\"><svg width=\"28\" height=\"28\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" st"
+          + "roke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 16V4m0 0-5 5m5-5 5 5\"/><path d=\"M"
+          + "4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3\"/></svg></span><b data-bn=\"ফাইল বেছে নিন\" data-en=\"Choose file(s)\">ফা"
+          + "ইল বেছে নিন</b><span data-bn=\"ছবি, PDF, ডকুমেন্ট — একসাথে অনেকগুলোও হবে\" data-en=\"Photos, PDF, documents — man"
+          + "y at once is fine\">ছবি, PDF, ডকুমেন্ট — একসাথে অনেকগুলোও হবে</span></label><input id=\"files\" type=\"file\" multi"
+          + "ple><div id=\"list\"></div><button class=\"bigbtn\" id=\"send\" type=\"button\" disabled><span id=\"sendTxt\">পাঠান</spa"
+          + "n><svg width=\"21\" height=\"21\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-"
+          + "linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 12h15m0 0-6-6m6 6-6 6\"/></svg></button>"
+          + "<div id=\"done\"><span data-bn=\"হয়ে গেছে ✓\" data-en=\"Complete ✓\">হয়ে গেছে ✓</span><small data-bn=\"কাউন্টারে বল"
+          + "ুন — আপনার ফাইল পৌঁছে গেছে।\" data-en=\"Please tell the counter — your file has arrived.\">কাউন্টারে বলুন — আপনার"
+          + " ফাইল পৌঁছে গেছে।</small></div><div id=\"notice\"></div></section><section class=\"card\"><h2 data-bn=\"কীভাবে পাঠা"
+          + "বেন\" data-en=\"How to send\">কীভাবে পাঠাবেন</h2><div class=\"step\"><span class=\"num\" data-bn=\"১\" data-en=\"1\">১</s"
+          + "pan><div><b data-bn=\"ফাইল বেছে নিন\" data-en=\"Choose your file\">ফাইল বেছে নিন</b><p data-bn=\"PDF বা ছবি বেছে নি"
+          + "ন — একসাথে অনেকগুলোও পাঠানো যাবে।\" data-en=\"Pick a PDF or photo — you can send many at once.\">PDF বা ছবি বেছে "
+          + "নিন — একসাথে অনেকগুলোও পাঠানো যাবে।</p></div></div><div class=\"step\"><span class=\"num\" data-bn=\"২\" data-en=\"2\""
+          + ">২</span><div><b data-bn=\"পাঠান চাপুন, কাউন্টার Accept করবে\" data-en=\"Tap Send, counter Accepts\">পাঠান চাপুন, "
+          + "কাউন্টার Accept করবে</b><p data-bn=\"কাউন্টার Accept করলেই পাঠানো শুরু হবে। প্রতিটি ফাইলের অগ্রগতি এখানেই দেখতে"
+          + " পাবেন।\" data-en=\"Sending starts once the counter Accepts. You will see the progress of every file here.\">কাউন"
+          + "্টার Accept করলেই পাঠানো শুরু হবে। প্রতিটি ফাইলের অগ্রগতি এখানেই দেখতে পাবেন।</p></div></div><div class=\"step\""
+          + "><span class=\"num\" data-bn=\"৩\" data-en=\"3\">৩</span><div><b data-bn=\"কাউন্টারে বলুন\" data-en=\"Tell the counter\""
+          + ">কাউন্টারে বলুন</b><p data-bn=\"হয়ে গেছে দেখালে কাউন্টারে বললেই প্রিন্ট পেয়ে যাবেন।\" data-en=\"When it shows C"
+          + "omplete, tell the counter to collect your print.\">হয়ে গেছে দেখালে কাউন্টারে বললেই প্রিন্ট পেয়ে যাবেন।</p></d"
+          + "iv></div></section><p class=\"foot\"><span data-bn=\"কার্তিক মন্দিরের বিপরীতে, মাদারগাছি, করণদিঘি, উত্তর দিনাজপুর"
+          + ", পশ্চিমবঙ্গ ৭৩৩২১৫\" data-en=\"Opposite Kartik Mandir, Madargachi, Karandighi, Uttar Dinajpur, West Bengal 7332"
+          + "15\">কার্তিক মন্দিরের বিপরীতে, মাদারগাছি, করণদিঘি, উত্তর দিনাজপুর, পশ্চিমবঙ্গ ৭৩৩২১৫</span><br><span data-bn=\"প"
+          + "্রতিদিন সকাল ৭:৩০ – রাত ৮টা\" data-en=\"Open daily 7:30 AM – 8 PM\">প্রতিদিন সকাল ৭:৩০ – রাত ৮টা</span></p></main"
+          + "><script>(function(){var lang='bn';try{lang=localStorage.getItem('site-lang')==='en'?'en':'bn'}catch(e){}var $"
+          + "=function(id){return document.getElementById(id)};var token=new URLSearchParams(location.search).get('t')||'';"
+          + "var input=$('files'),list=$('list'),send=$('send'),doneBox=$('done'),sendTxt=$('sendTxt');var items=[],sending"
+          + "=false,finished=false,waiting=false,session='',approved=false;var notice=$('notice');var T={ wait:{bn:'পাঠানোর"
+          + " জন্য তৈরি',en:'Ready to send'}, sending:{bn:'পাঠানো হচ্ছে… ',en:'Sending… '}, done:{bn:'\\u2713 হয়ে গেছে — 10"
+          + "0%',en:'\\u2713 Complete — 100%'}, error:{bn:'হয়নি — আবার চেষ্টা করুন',en:'Failed — please try again'}, lost:{"
+          + "bn:'সংযোগ ছিন্ন — একই Wi-Fi-তে থেকে আবার পাঠান',en:'Connection lost — stay on the same Wi-Fi and send again'},"
+          + " send:{bn:'পাঠান',en:'Send'}, busy:{bn:'পাঠানো হচ্ছে…',en:'Sending…'}, again:{bn:'আবার পাঠান',en:'Send again'}"
+          + ", complete:{bn:'হয়ে গেছে \\u2713',en:'Complete \\u2713'}, waitBtn:{bn:'অপেক্ষা করুন…',en:'Please wait…'}, waiti"
+          + "ng:{bn:'কাউন্টারের অনুমতির অপেক্ষা…',en:'Waiting for counter approval…'}, waitingSub:{bn:'কাউন্টারে বলুন Accep"
+          + "t করতে — তারপরই ফাইল যাবে।',en:'Ask the counter to Accept — files go only after that.'}, rejected:{bn:'কাউন্টা"
+          + "র Reject করেছে',en:'The counter rejected this'}, rejectedSub:{bn:'কোনো ফাইল পাঠানো হয়নি। কাউন্টারে কথা বলে আব"
+          + "ার চেষ্টা করুন।',en:'No files were sent. Please speak to the counter and try again.'}, expired:{bn:'সময় শেষ হ"
+          + "য়ে গেছে',en:'Request timed out'}, expiredSub:{bn:'কোনো ফাইল পাঠানো হয়নি। আবার পাঠান চাপুন।',en:'No files wer"
+          + "e sent. Tap Send again.'}};function fmt(n){if(n<1024)return n+' B';if(n<1048576)return (n/1024).toFixed(1)+' K"
+          + "B';return (n/1048576).toFixed(1)+' MB'}function renderItem(it){ it.nameEl.textContent=it.file.name; it.sizeEl."
+          + "textContent=' '+fmt(it.file.size); it.fill.style.width=(it.state==='done'?100:it.pct)+'%'; it.fill.className='"
+          + "fill'+(it.state==='done'?' done':''); var s=T[it.state][lang]+(it.state==='sending'?it.pct+'%':''); it.statEl."
+          + "textContent=s; it.statEl.className='fstat'+(it.state==='done'?' ok':(it.state==='error'||it.state==='lost')?' "
+          + "err':'');}function renderSend(){ sendTxt.textContent=waiting?T.waitBtn[lang]:(sending?T.busy[lang]:(finished&&"
+          + "items.length&&items.every(function(i){return i.state==='done'})?T.complete[lang]:(finished?T.again[lang]:T.sen"
+          + "d[lang]))); send.disabled=waiting||sending||items.length===0||(finished&&items.every(function(i){return i.stat"
+          + "e==='done'}));}function showNotice(kind){ if(!kind){notice.className='';notice.innerHTML='';return} notice.cla"
+          + "ssName=kind==='wait'?'wait':'bad'; notice.innerHTML=''; var b=document.createElement('span');b.textContent=T[k"
+          + "ind==='wait'?'waiting':kind][lang]; var sm=document.createElement('small');sm.textContent=T[(kind==='wait'?'wa"
+          + "iting':kind)+'Sub'][lang]; notice.appendChild(b);notice.appendChild(sm); notice.dataset.kind=kind;}function ap"
+          + "plyLang(){ document.documentElement.lang=lang; document.querySelectorAll('[data-bn]').forEach(function(el){var"
+          + " v=el.getAttribute('data-'+lang);if(v)el.textContent=v}); $('langBtn').textContent=lang==='bn'?'English':'বাংল"
+          + "া'; items.forEach(renderItem);renderSend();if(notice.dataset.kind)showNotice(notice.dataset.kind);}$('langBtn'"
+          + ").addEventListener('click',function(){lang=lang==='bn'?'en':'bn';try{localStorage.setItem('site-lang',lang)}ca"
+          + "tch(e){}applyLang()});input.addEventListener('change',function(){ items=[];list.innerHTML='';finished=false;do"
+          + "neBox.style.display='none';showNotice(''); for(var i=0;i<input.files.length;i++){(function(f){  var row=docume"
+          + "nt.createElement('div');row.className='file';  var head=document.createElement('div');  var nameEl=document.cr"
+          + "eateElement('span');nameEl.className='fname';  var sizeEl=document.createElement('span');sizeEl.className='fsi"
+          + "ze';  head.appendChild(nameEl);head.appendChild(sizeEl);  var bar=document.createElement('div');bar.className="
+          + "'bar';  var fill=document.createElement('div');fill.className='fill';bar.appendChild(fill);  var statEl=docume"
+          + "nt.createElement('div');statEl.className='fstat';  row.appendChild(head);row.appendChild(bar);row.appendChild("
+          + "statEl);  list.appendChild(row);  var it={file:f,nameEl:nameEl,sizeEl:sizeEl,fill:fill,statEl:statEl,state:'wa"
+          + "it',pct:0};  items.push(it);renderItem(it); })(input.files[i]);} renderSend();});function uploadOne(it){return"
+          + " new Promise(function(resolve){ it.state='sending';it.pct=0;renderItem(it); var xhr=new XMLHttpRequest(); xhr."
+          + "open('POST','/upload?t='+encodeURIComponent(token)+'&s='+encodeURIComponent(session)+'&name='+encodeURICompone"
+          + "nt(it.file.name)); xhr.upload.onprogress=function(e){if(e.lengthComputable){it.pct=Math.round(e.loaded*100/e.t"
+          + "otal);renderItem(it)}}; xhr.onload=function(){  var ok=false;try{ok=JSON.parse(xhr.responseText).ok}catch(e){}"
+          + "  it.state=(xhr.status===200&&ok)?'done':'error';  if(it.state==='done')it.pct=100;  renderItem(it);resolve();"
+          + " }; xhr.onerror=function(){it.state='lost';renderItem(it);resolve()}; xhr.send(it.file);});}function requestAp"
+          + "proval(){ if(approved&&session)return Promise.resolve('approved'); var total=0,names=[]; items.forEach(functio"
+          + "n(it){if(it.state!=='done'){total+=it.file.size;names.push(it.file.name)}}); var q='/request?t='+encodeURIComp"
+          + "onent(token)+'&files='+names.length+'&total='+total  +'&names='+encodeURIComponent(names.join(', ').slice(0,30"
+          + "0)); return fetch(q,{method:'POST'}).then(function(r){return r.json()}).then(function(d){  session=d.session||"
+          + "'';approved=false;  return new Promise(function(resolve){   var tries=0;   (function poll(){    fetch('/status"
+          + "?t='+encodeURIComponent(token)+'&s='+encodeURIComponent(session),{cache:'no-store'})     .then(function(r){ret"
+          + "urn r.json()}).then(function(st){      if(st.state==='approved'){approved=true;resolve('approved')}      else "
+          + "if(st.state==='rejected'||st.state==='expired'||st.state==='unknown')resolve(st.state==='rejected'?'rejected':"
+          + "'expired');      else if(++tries>200)resolve('expired');      else setTimeout(poll,1500);     }).catch(functio"
+          + "n(){if(++tries>200)resolve('expired');else setTimeout(poll,1500)});   })();  }); }).catch(function(){return 'e"
+          + "xpired'});}send.addEventListener('click',function(){ if(waiting||sending||!items.length)return; waiting=true;f"
+          + "inished=false;doneBox.style.display='none';showNotice('wait');renderSend(); requestApproval().then(function(st"
+          + "ate){  waiting=false;  if(state!=='approved'){   approved=false;session='';finished=true;   showNotice(state);"
+          + "renderSend();return;  }  showNotice('');sending=true;renderSend();  var chain=Promise.resolve();  items.forEac"
+          + "h(function(it){if(it.state!=='done')chain=chain.then(function(){return uploadOne(it)})});  chain.then(function"
+          + "(){   sending=false;finished=true;   var allDone=items.length&&items.every(function(it){return it.state==='don"
+          + "e'});   if(allDone)doneBox.style.display='block';   renderSend();  }); });});applyLang();})();</script></body>"
+          + "</html>";
     }
   }
 }

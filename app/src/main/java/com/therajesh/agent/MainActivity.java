@@ -43,6 +43,7 @@ public class MainActivity extends Activity {
   // Customer Receive (v2.28) card views
   ImageView custQr=null; TextView custUrl=null, custStatus=null;
   ProgressBar custBar=null; Button custToggle=null;
+  LinearLayout custApproveBox=null; TextView custApproveText=null;
   WifiShare.Device wifiDevice=null;
   java.util.List<Uri> wifiUris=new ArrayList<>();
 
@@ -513,6 +514,7 @@ public class MainActivity extends Activity {
           custBar.setVisibility(active || pct == 100 ? View.VISIBLE : View.GONE);
           if (pct >= 0) custBar.setProgress(pct);
         }
+        refreshCustomerCard();
       }
     }));
     refreshBatteryCard();
@@ -2158,8 +2160,9 @@ public class MainActivity extends Activity {
     // Documents/Android Agent/RajeshShare/Customer.
     LinearLayout cust = card();
     cardTitle(cust, R.drawable.ic_download, "Customer Receive", GREEN_BG, GREEN);
-    add(cust, tv("Customer scans this QR with their phone camera (same shop Wi-Fi), "
-        + "chooses files and sends — no internet, no app. Files save to "
+    add(cust, tv("Customer scans this QR with their phone camera (same shop Wi-Fi) "
+        + "and chooses files — nothing is received until you tap Accept here "
+        + "(Reject = no files). No internet, no app. Accepted files save to "
         + "Documents/Android Agent/RajeshShare/Customer.", 14, MUTED, false), 8);
     custQr = new ImageView(this);
     custQr.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -2179,6 +2182,31 @@ public class MainActivity extends Activity {
     custStatus = tv(CustomerReceive.lastStatus, 15,
         CustomerReceive.lastStatus.contains("Complete") ? GREEN : MUTED, true);
     add(cust, custStatus, 8);
+    custApproveBox = new LinearLayout(this);
+    custApproveBox.setOrientation(LinearLayout.VERTICAL);
+    custApproveBox.setBackground(rounded(PEACH, 18, BORDER, 1));
+    custApproveBox.setPadding(dp(14), dp(12), dp(14), dp(14));
+    custApproveBox.setVisibility(View.GONE);
+    custApproveText = tv("", 15, INK, true);
+    custApproveBox.addView(custApproveText);
+    LinearLayout approveBtns = row();
+    Button custAccept = btn("Accept", GREEN);
+    approveBtns.addView(custAccept, new LinearLayout.LayoutParams(0, -2, 1));
+    Button custReject = btn("Reject", RED);
+    LinearLayout.LayoutParams rbp = new LinearLayout.LayoutParams(0, -2, 1);
+    rbp.leftMargin = dp(10); approveBtns.addView(custReject, rbp);
+    custApproveBox.addView(approveBtns, lp(-1, -2, 12));
+    add(cust, custApproveBox, 12);
+    custAccept.setOnClickListener(v -> {
+      if (CustomerReceive.decide(CustomerReceive.pendingId(), true))
+        toast("Accepted — customer is sending");
+      refreshCustomerCard();
+    });
+    custReject.setOnClickListener(v -> {
+      if (CustomerReceive.decide(CustomerReceive.pendingId(), false))
+        toast("Rejected — no files received");
+      refreshCustomerCard();
+    });
     LinearLayout custBtns = row();
     custToggle = smallBtn("Stop", CARD, RED);
     custBtns.addView(custToggle, new LinearLayout.LayoutParams(0, -2, 1));
@@ -2280,6 +2308,13 @@ public class MainActivity extends Activity {
       custStatus.setText(CustomerReceive.lastStatus);
       custStatus.setTextColor(
           CustomerReceive.lastStatus.contains("Complete") ? GREEN : MUTED);
+    }
+    if (custApproveBox != null) {
+      String pending = CustomerReceive.pendingSummary();
+      custApproveBox.setVisibility(pending.isEmpty() ? View.GONE : View.VISIBLE);
+      if (!pending.isEmpty() && custApproveText != null)
+        custApproveText.setText("Customer wants to send: " + pending
+            + "\nAccept to receive, Reject for no files.");
     }
   }
   Bitmap qrBitmap(String text) {
