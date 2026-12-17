@@ -36,6 +36,13 @@ public class MainActivity extends Activity {
   String tab = "queue"; boolean inDetail = false; boolean queuePolling=false; LinearLayout queueErr;
   Bitmap passportPhoto = null;
   String toolMode="menu"; java.util.List<Bitmap> scanPages=new ArrayList<>(); Bitmap idFront=null,idBack=null; WebView p2pView=null; TextView p2pStatus=null,tgStatus=null;
+  // Wi-Fi Share (v2.26) screen state
+  boolean resumed=false, unlocked=false, wifiSending=false;
+  LinearLayout wifiDeviceList=null; TextView wifiStatus=null, wifiPicked=null, wifiCode=null, wifiSelected=null;
+  ProgressBar wifiBar=null; Button wifiSendBtn=null;
+  WifiShare.Device wifiDevice=null;
+  java.util.List<Uri> wifiUris=new ArrayList<>();
+  String wifiShowingId=null;
 
   SharedPreferences sp() { return getSharedPreferences("agent", 0); }
   int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
@@ -153,6 +160,9 @@ public class MainActivity extends Activity {
     if (t.contains("card")) return R.drawable.ic_card;
     if (t.contains("telegram")) return R.drawable.ic_telegram;
     if (t.contains("p2p")) return R.drawable.ic_p2p;
+    if (t.contains("wi-fi") || t.contains("wifi") || t.contains("discover")) return R.drawable.ic_wifi;
+    if (t.contains("send")) return R.drawable.ic_upload;
+    if (t.contains("file")) return R.drawable.ic_doc;
     if (t.contains("usb")) return R.drawable.ic_usb;
     if (t.contains("battery") || t.contains("background running")) return R.drawable.ic_battery;
     if (t.contains("cash") || t.contains("approve") || t.contains("open") || t.contains("allow")) return R.drawable.ic_check;
@@ -320,6 +330,25 @@ public class MainActivity extends Activity {
     setContentView(shell);
     Api.migrateSiteSettings(this);   // v2.21: therajesh.shop -> rajeshshop.in in stored settings (login/keys kept)
     if (Api.secret(this, "agentkey") == null) setup(); else pinGate();
+    handleWifiIntent(getIntent());
+  }
+  protected void onNewIntent(Intent i) {
+    super.onNewIntent(i);
+    setIntent(i);
+    handleWifiIntent(i);
+  }
+  // Tapping a Wi-Fi Share notification: open the Wi-Fi Share screen (only
+  // past the PIN gate) and show the Accept/Reject popup for that request.
+  void handleWifiIntent(Intent i) {
+    if (i == null) return;
+    String id = i.getStringExtra("wifi_pending");
+    if (id == null) return;
+    i.removeExtra("wifi_pending");
+    new Handler(Looper.getMainLooper()).postDelayed(() -> {
+      if (unlocked) { tab = "tools"; toolMode = "wifi"; home(); }
+      WifiShare.Incoming inc = WifiShare.pendingIncoming(id);
+      if (inc != null) showWifiIncoming(inc);
+    }, 350);
   }
   protected void onDestroy() { h.removeCallbacksAndMessages(null); super.onDestroy(); }
   public void onBackPressed() {
@@ -370,6 +399,8 @@ public class MainActivity extends Activity {
   }
   void home() {
     inDetail = false;
+    unlocked = true;
+    WifiShare.start(this);   // v2.26: auto-connect discovery + receive, always on
     try { // Node always runs (signature verify); WhatsApp only if wa_on
       NodeBridge.writeConfig(this, Api.secret(this, "agentkey"), Api.secret(this, "geminikey"), null);
       Intent ns = new Intent(this, NodeService.class);
@@ -430,9 +461,61 @@ public class MainActivity extends Activity {
   }
   protected void onResume() {
     super.onResume();
+    resumed = true;
+    // Wi-Fi Share: live device list / progress / incoming popup while open.
+    WifiShare.setListener(new WifiShare.Listener() {
+      public void onDevicesChanged() {
+        h.post(() -> { if (tab.equals("tools") && toolMode.equals("wifi")) refreshWifiDevices(); });
+      }
+      public void onProgress(String text, int pct, boolean active) {
+        h.post(() -> {
+          if (wifiStatus != null && tab.equals("tools") && toolMode.equals("wifi")) {
+            wifiStatus.setText(text);
+            if (wifiBar != null) {
+              wifiBar.setVisibility(active || pct == 100 ? View.VISIBLE : View.GONE);
+              if (pct >= 0) wifiBar.setProgress(pct);
+            }
+          }
+        });
+      }
+      public boolean onIncoming(WifiShare.Incoming inc) {
+        if (!resumed) return false;   // background: notification instead
+        new Handler(Looper.getMainLooper()).post(() -> showWifiIncoming(inc));
+        return true;
+      }
+    });
     refreshBatteryCard();
     if (tab.equals("whatsapp")) updateWa();
     updateWaPill();
+  }
+  protected void onPause() {
+    resumed = false;
+    WifiShare.setListener(null);
+    super.onPause();
+  }
+  void showWifiIncoming(WifiShare.Incoming inc) {
+    if (inc == null || inc.id.equals(wifiShowingId)) return;
+    if (WifiShare.pendingIncoming(inc.id) == null) return;
+    wifiShowingId = inc.id;
+    String msg = inc.sender + " wants to send:\n\n" + inc.file + "\n"
+        + WifiShare.fmtSize(inc.size) + "\nCode: " + inc.code
+        + (inc.offset > 0 ? "\n\nResuming — " + WifiShare.fmtSize(inc.offset)
+            + " already received, only the rest will come." : "")
+        + "\n\nCheck the code matches the sender screen.";
+    new AlertDialog.Builder(this)
+        .setTitle("Wi-Fi Share — incoming file")
+        .setMessage(msg)
+        .setPositiveButton("Accept", (d, w) -> {
+          wifiShowingId = null; WifiShare.decide(inc.id, true);
+          tab = "tools"; toolMode = "wifi"; if (unlocked) home();
+        })
+        .setNegativeButton("Reject", (d, w) -> {
+          wifiShowingId = null; WifiShare.decide(inc.id, false);
+        })
+        .setOnCancelListener(d -> {
+          wifiShowingId = null; WifiShare.decide(inc.id, false);
+        })
+        .show();
   }
 
   // ================= setup / PIN =================
@@ -1801,6 +1884,18 @@ public class MainActivity extends Activity {
         }
       } catch (Exception e) { toast("Could not read that photo"); }
     }
+    if (req == 15 && res == RESULT_OK && data != null) {   // Wi-Fi Share file pick (multiple)
+      wifiUris.clear();
+      if (data.getClipData() != null) {
+        for (int i = 0; i < data.getClipData().getItemCount(); i++)
+          wifiUris.add(data.getClipData().getItemAt(i).getUri());
+      } else if (data.getData() != null) wifiUris.add(data.getData());
+      for (Uri u : wifiUris) try {
+        getContentResolver().takePersistableUriPermission(u,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION);
+      } catch (Exception ignored) {}
+      tab = "tools"; toolMode = "wifi"; home(); return;
+    }
     if (req == 7 && res == RESULT_OK && data != null && data.getData() != null) {
       try {
         InputStream in1 = getContentResolver().openInputStream(data.getData());
@@ -1825,17 +1920,26 @@ public class MainActivity extends Activity {
     if (toolMode.equals("idcard")) { idcard(); return; }
     if (toolMode.equals("telegram")) { telegram(); return; }
     if (toolMode.equals("p2p")) { p2p(); return; }
-    header("Tools", "Scanner · ID Card · Telegram · P2P");
+    if (toolMode.equals("wifi")) { wifiShare(); return; }
+    header("Tools", "Scanner · ID Card · Telegram · P2P · Wi-Fi Share");
     String[][] items = {
       {"Scanner", "Camera scan to PDF — enhance, save and print", "scanner"},
       {"ID / PVC Card", "Front + back card sheet on A4, ready to print", "idcard"},
       {"Telegram", "Bot status, setup and Telegram orders", "telegram"},
-      {"P2P Receive", "Receive files directly from customer phone (standby — PC is primary)", "p2p"}};
-    int[] icons = {R.drawable.ic_scan, R.drawable.ic_card, R.drawable.ic_telegram, R.drawable.ic_p2p};
-    for (int rI = 0; rI < 2; rI++) {
+      {"P2P Receive", "Receive files directly from customer phone (standby — PC is primary)", "p2p"},
+      {"Wi-Fi Share", "Send / receive files with the shop PC on the same Wi-Fi — auto-connect, auto-resume", "wifi"}};
+    int[] icons = {R.drawable.ic_scan, R.drawable.ic_card, R.drawable.ic_telegram, R.drawable.ic_p2p, R.drawable.ic_wifi};
+    for (int rI = 0; rI * 2 < items.length; rI++) {
       LinearLayout gridRow = row(); gridRow.setGravity(Gravity.TOP);
       for (int cI = 0; cI < 2; cI++) {
         int i = rI * 2 + cI;
+        if (i >= items.length) {   // odd last row: keep card half-width
+          View spacer = new View(this);
+          LinearLayout.LayoutParams sp2 = new LinearLayout.LayoutParams(0, 1, 1);
+          sp2.leftMargin = dp(12);
+          gridRow.addView(spacer, sp2);
+          continue;
+        }
         final String mode = items[i][2];
         LinearLayout c = card(); c.setPadding(dp(16), dp(16), dp(16), dp(16));
         c.addView(iconTile(icons[i], PEACH, ORANGE, 52, 27));
@@ -2035,6 +2139,158 @@ public class MainActivity extends Activity {
     p2pView.loadDataWithBaseURL(Api.SITE + "/", html, "text/html", "UTF-8", null);
     c.addView(p2pView, lp(-1, -2, 14));
     add(content, c, 14);
+  }
+
+  // ================= Wi-Fi Share (v2.26) =================
+  void wifiShare() {
+    WifiShare.start(this);
+    WifiShare.discoverNow();
+    toolBack("Wi-Fi Share", "Same Wi-Fi · auto-connect · auto-resume");
+    // Devices card: auto-updates every few seconds, no manual IP ever.
+    LinearLayout c = card(); cardTitle(c, R.drawable.ic_wifi, "Devices on this Wi-Fi", PEACH, ORANGE);
+    String ip = WifiShare.localIp();
+    add(c, tv("This phone: " + WifiShare.deviceName(this)
+        + (ip.isEmpty() ? "" : " · " + ip)
+        + "\nListening always — the shop PC appears here automatically when both are on the same Wi-Fi.", 14, MUTED, false), 8);
+    wifiDeviceList = new LinearLayout(this);
+    wifiDeviceList.setOrientation(LinearLayout.VERTICAL);
+    c.addView(wifiDeviceList, lp(-1, -2, 6));
+    Button discover = outlineBtn("Discover Devices", ORANGE_DARK, BORDER);
+    add(c, discover, 14);
+    discover.setOnClickListener(v -> { WifiShare.discoverNow(); toast("Searching on Wi-Fi…"); });
+    add(content, c, 14);
+    // Send card
+    LinearLayout s = card(); cardTitle(s, R.drawable.ic_upload, "Send Files", PEACH, ORANGE);
+    wifiSelected = tv("", 15, INK, true); add(s, wifiSelected, 10);
+    wifiPicked = tv("", 14, MUTED, false); add(s, wifiPicked, 6);
+    Button pick = outlineBtn("Choose Files", INK, BORDER); add(s, pick, 14);
+    pick.setOnClickListener(v -> {
+      Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+      i.addCategory(Intent.CATEGORY_OPENABLE);
+      i.setType("*/*");
+      i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+      startActivityForResult(i, 15);
+    });
+    wifiSendBtn = btn("Send", ORANGE); add(s, wifiSendBtn, 12);
+    wifiCode = tv("", 15, ORANGE_DARK, true); add(s, wifiCode, 10);
+    wifiBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+    wifiBar.setMax(100); wifiBar.setVisibility(View.GONE);
+    try { wifiBar.getProgressDrawable().setColorFilter(ORANGE, PorterDuff.Mode.SRC_IN); }
+    catch (Exception ignored) {}
+    s.addView(wifiBar, lp(-1, dp(10), 8));
+    wifiStatus = tv(WifiShare.lastStatus == null ? "" : WifiShare.lastStatus, 14, MUTED, true);
+    add(s, wifiStatus, 8);
+    wifiSendBtn.setOnClickListener(v -> startWifiSend());
+    add(content, s, 14);
+    // Receive info card
+    LinearLayout r = card(); cardTitle(r, R.drawable.ic_download, "Receive Files", GREEN_BG, GREEN);
+    add(r, tv("When the PC sends a file, an Accept / Reject popup shows the sender, file name, size and a 4-digit code — check the code matches the PC screen, then Accept.\n\nReceived files save to Documents/Android Agent/RajeshShare. If Wi-Fi drops mid-file, the transfer resumes by itself from where it stopped — the file is never lost and never needs restarting.", 14, MUTED, false), 8);
+    add(content, r, 14);
+    refreshWifiDevices();
+    refreshWifiSendCard();
+  }
+  void refreshWifiDevices() {
+    if (wifiDeviceList == null) return;
+    java.util.List<WifiShare.Device> list = WifiShare.devices();
+    // Keep the selection pointing at the freshest record for that device.
+    if (wifiDevice != null) {
+      WifiShare.Device fresh = null;
+      for (WifiShare.Device d : list) if (d.key().equals(wifiDevice.key())) fresh = d;
+      wifiDevice = fresh;
+    }
+    if (wifiDevice == null && list.size() == 1) wifiDevice = list.get(0);
+    wifiDeviceList.removeAllViews();
+    if (list.isEmpty()) {
+      add(wifiDeviceList, tv("Searching… open Wi-Fi Share on the shop PC (same Wi-Fi). It will appear here automatically.", 14, MUTED, false), 8);
+    }
+    for (WifiShare.Device d : list) {
+      final WifiShare.Device dev = d;
+      boolean sel = wifiDevice != null && wifiDevice.key().equals(d.key());
+      LinearLayout rowCard = new LinearLayout(this);
+      rowCard.setOrientation(LinearLayout.HORIZONTAL);
+      rowCard.setGravity(Gravity.CENTER_VERTICAL);
+      rowCard.setBackground(rounded(sel ? PEACH : CREAM, 18, sel ? ORANGE : BORDER, 1));
+      rowCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+      rowCard.setClickable(true); rowCard.setFocusable(true);
+      int iconRes = "windows".equalsIgnoreCase(d.platform) || "pc".equalsIgnoreCase(d.platform)
+          ? R.drawable.ic_computer : R.drawable.ic_phone;
+      rowCard.addView(iconTile(iconRes, CARD, ORANGE, 44, 24));
+      LinearLayout col = new LinearLayout(this);
+      col.setOrientation(LinearLayout.VERTICAL);
+      LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1);
+      cp.leftMargin = dp(12);
+      col.addView(tv(d.name, 16, INK, true));
+      col.addView(tv((d.platform.isEmpty() ? "Device" : d.platform) + " · " + d.ip, 13, MUTED, false), lp(-1, -2, 2));
+      rowCard.addView(col, cp);
+      rowCard.addView(pill(sel ? "SELECTED" : "TAP TO SELECT", sel ? ORANGE : 0xFFF1F0EC,
+          sel ? Color.WHITE : MUTED));
+      rowCard.setOnClickListener(v -> { wifiDevice = dev; refreshWifiDevices(); refreshWifiSendCard(); });
+      wifiDeviceList.addView(rowCard, lp(-1, -2, 10));
+    }
+    refreshWifiSendCard();
+  }
+  void refreshWifiSendCard() {
+    if (wifiSelected == null) return;
+    wifiSelected.setText(wifiDevice == null
+        ? "No device selected yet — wait for the PC to appear above"
+        : "Send to: " + wifiDevice.name + " (" + wifiDevice.ip + ")");
+    if (wifiUris.isEmpty()) {
+      wifiPicked.setText("No files chosen yet.");
+    } else {
+      StringBuilder sb = new StringBuilder();
+      long total = 0;
+      for (Uri u : wifiUris) {
+        WifiShare.CursorInfo ci = WifiShare.queryUri(this, u);
+        if (sb.length() > 0) sb.append("\n");
+        sb.append("• ").append(ci.name);
+        if (ci.size >= 0) { sb.append(" (").append(WifiShare.fmtSize(ci.size)).append(")"); total += ci.size; }
+      }
+      if (wifiUris.size() > 1) sb.append("\nTotal: ").append(WifiShare.fmtSize(total));
+      wifiPicked.setText(sb.toString());
+    }
+    if (wifiSendBtn != null)
+      wifiSendBtn.setEnabled(!wifiSending && wifiDevice != null && !wifiUris.isEmpty());
+  }
+  void startWifiSend() {
+    if (wifiDevice == null) { toast("Wait for the PC to appear, then tap it"); return; }
+    if (wifiUris.isEmpty()) { toast("Choose files first"); return; }
+    wifiSending = true;
+    refreshWifiSendCard();
+    if (wifiBar != null) { wifiBar.setVisibility(View.VISIBLE); wifiBar.setProgress(0); }
+    if (wifiStatus != null) wifiStatus.setText("Preparing…");
+    final java.util.List<Uri> send = new ArrayList<>(wifiUris);
+    WifiShare.sendFiles(this, wifiDevice, send, new WifiShare.SendCallback() {
+      public void onCode(String code) {
+        h.post(() -> { if (wifiCode != null)
+          wifiCode.setText("Code: " + code + " — the same code shows on the receiver"); });
+      }
+      public void onProgress(String text, int pct) {
+        h.post(() -> {
+          if (wifiStatus != null) wifiStatus.setText(text);
+          if (wifiBar != null && pct >= 0) {
+            wifiBar.setVisibility(View.VISIBLE); wifiBar.setProgress(pct);
+          }
+        });
+      }
+      public void onDone(String summary) {
+        h.post(() -> {
+          wifiSending = false;
+          if (wifiStatus != null) wifiStatus.setText(summary);
+          if (wifiBar != null) wifiBar.setProgress(100);
+          wifiUris.clear();
+          toast(summary);
+          refreshWifiSendCard();
+        });
+      }
+      public void onError(String message) {
+        h.post(() -> {
+          wifiSending = false;
+          if (wifiStatus != null) wifiStatus.setText(message);
+          toast(message);
+          refreshWifiSendCard();
+        });
+      }
+    });
   }
 
   // ================= Agent Log (Settings) =================

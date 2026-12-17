@@ -11,6 +11,10 @@ public class PollService extends Service{
   public IBinder onBind(Intent i){return null;}
   public int onStartCommand(Intent i,int f,int id){
     Api.migrateSiteSettings(this);   // v2.21 domain move (login/keys kept)
+    WifiShare.start(this);           // v2.26: UDP discover + TCP receive, always on
+    if(i!=null&&("wifi_accept".equals(i.getAction())||"wifi_reject".equals(i.getAction()))){
+      WifiShare.decide(i.getStringExtra("wifi_id"),"wifi_accept".equals(i.getAction()));
+      return START_STICKY;}
     if(i!=null&&"toggle_pause".equals(i.getAction())){
       boolean p=getSharedPreferences("agent",0).getBoolean("paused",false);
       getSharedPreferences("agent",0).edit().putBoolean("paused",!p).apply();
@@ -202,6 +206,8 @@ public class PollService extends Service{
       if(am!=null)am.set(AlarmManager.RTC_WAKEUP,System.currentTimeMillis()+3000,pi);}catch(Exception e){}
     super.onTaskRemoved(root);}
   public void onDestroy(){run=false;looping=false;h.removeCallbacksAndMessages(null);
+    // Wi-Fi Share keeps listening while the process lives (its loops
+    // re-bind by themselves); process death closes its sockets anyway.
     try{if(wake!=null&&wake.isHeld())wake.release();}catch(Exception e){}
     try{if(wifi!=null&&wifi.isHeld())wifi.release();}catch(Exception e){}
     super.onDestroy();}

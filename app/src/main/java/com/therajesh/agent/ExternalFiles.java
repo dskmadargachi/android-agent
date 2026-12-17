@@ -22,12 +22,55 @@ public class ExternalFiles {
     FileOutputStream out = new FileOutputStream(f); out.write(data); out.close();
     return f.getAbsolutePath();
   }
+  /** Streamed save into Documents/Android Agent/<subfolder> (Wi-Fi Share
+   *  receives can be large — never load them into memory). */
+  public static String saveStream(Context ctx, String subfolder, String name,
+                                  InputStream in, String mime) throws Exception {
+    String safe = name.replaceAll("[^A-Za-z0-9._ ()-]", "_");
+    if (Build.VERSION.SDK_INT >= 29) {
+      ContentValues v = new ContentValues();
+      v.put(MediaStore.MediaColumns.DISPLAY_NAME, safe);
+      v.put(MediaStore.MediaColumns.MIME_TYPE, mime == null ? "application/octet-stream" : mime);
+      v.put(MediaStore.MediaColumns.RELATIVE_PATH,
+          Environment.DIRECTORY_DOCUMENTS + "/Android Agent/" + subfolder);
+      Uri uri = ctx.getContentResolver().insert(MediaStore.Files.getContentUri("external"), v);
+      if (uri == null) throw new IOException("MediaStore insert failed");
+      OutputStream out = ctx.getContentResolver().openOutputStream(uri);
+      if (out == null) throw new IOException("MediaStore open failed");
+      byte[] buf = new byte[65536]; int n;
+      while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+      out.close();
+      return "Documents/Android Agent/" + subfolder + "/" + safe;
+    }
+    File dir = new File(new File(ctx.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS),
+        "Android Agent"), subfolder);
+    dir.mkdirs();
+    File f = new File(dir, safe);
+    for (int i = 1; f.exists(); i++) {
+      int dot = safe.lastIndexOf('.');
+      f = new File(dir, dot > 0 ? safe.substring(0, dot) + " (" + i + ")" + safe.substring(dot)
+          : safe + " (" + i + ")");
+    }
+    FileOutputStream out = new FileOutputStream(f);
+    byte[] buf = new byte[65536]; int n;
+    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+    out.close();
+    return f.getAbsolutePath();
+  }
   public static String mimeOf(String name) {
     String n = name.toLowerCase();
     if (n.endsWith(".pdf")) return "application/pdf";
     if (n.endsWith(".jpg") || n.endsWith(".jpeg")) return "image/jpeg";
     if (n.endsWith(".png")) return "image/png";
     if (n.endsWith(".webp")) return "image/webp";
+    if (n.endsWith(".gif")) return "image/gif";
+    if (n.endsWith(".mp4")) return "video/mp4";
+    if (n.endsWith(".mp3")) return "audio/mpeg";
+    if (n.endsWith(".zip")) return "application/zip";
+    if (n.endsWith(".txt")) return "text/plain";
+    if (n.endsWith(".doc") || n.endsWith(".docx")) return "application/msword";
+    if (n.endsWith(".xls") || n.endsWith(".xlsx")) return "application/vnd.ms-excel";
+    if (n.endsWith(".apk")) return "application/vnd.android.package-archive";
     return "application/octet-stream";
   }
   /** Move files Node dropped in node-bridge/incoming into Documents/Android Agent. */
