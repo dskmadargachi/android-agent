@@ -1,7 +1,9 @@
 # Android Agent — Digital Seva Kendra (rajeshshop.in)
 Native Android agent: Live Queue, WiFi/USB print, Counter, Passport sheet with
 background removal, WhatsApp bot (embedded Node + Baileys, default OFF — PC primary),
-PDF signature verify, Gemini help. Owner interface English, cream/orange.
+PDF signature verify, Gemini help, Wi-Fi Share with the shop PC, and Customer
+Receive (QR upload page on the shop Wi-Fi, port 47833; the LAN URL is also sent
+as `wifi_send` in the presence heartbeat). Owner interface English, cream/orange.
 ## Update
 Settings -> Check for Update downloads the latest APK from GitHub Releases and installs
 it in place (WhatsApp login and keys are kept).

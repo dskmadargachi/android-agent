@@ -40,6 +40,9 @@ public class MainActivity extends Activity {
   boolean resumed=false, unlocked=false; int wifiSendJobs=0;
   LinearLayout wifiDeviceList=null; TextView wifiStatus=null, wifiPicked=null, wifiCode=null, wifiSelected=null;
   ProgressBar wifiBar=null; Button wifiSendBtn=null; TextView wifiQueue=null;
+  // Customer Receive (v2.28) card views
+  ImageView custQr=null; TextView custUrl=null, custStatus=null;
+  ProgressBar custBar=null; Button custToggle=null;
   WifiShare.Device wifiDevice=null;
   java.util.List<Uri> wifiUris=new ArrayList<>();
 
@@ -342,16 +345,21 @@ public class MainActivity extends Activity {
     if (i == null) return;
     boolean open = i.getBooleanExtra("wifi_open", false);
     boolean folder = i.getBooleanExtra("wifi_open_folder", false);
+    String sub = i.getStringExtra("wifi_folder");
     if (!open && !folder) return;
     i.removeExtra("wifi_open"); i.removeExtra("wifi_open_folder");
+    i.removeExtra("wifi_folder");
+    final String folderSub = sub == null || sub.isEmpty() ? "RajeshShare" : sub;
     new Handler(Looper.getMainLooper()).postDelayed(() -> {
       if (unlocked) { tab = "tools"; toolMode = "wifi"; home(); }
-      if (folder && unlocked) openWifiFolder();
+      if (folder && unlocked) openReceivedFolder(folderSub);
     }, 350);
   }
-  void openWifiFolder() {
-    String path = "Documents/Android Agent/RajeshShare";
-    String[] docs = {"primary:Documents/Android Agent/RajeshShare",
+  void openWifiFolder() { openReceivedFolder("RajeshShare"); }
+  void openReceivedFolder(String sub) {
+    String path = "Documents/Android Agent/" + sub;
+    String[] docs = {"primary:Documents/Android Agent/" + sub,
+        "primary:Documents/Android Agent/RajeshShare",
         "primary:Documents/Android Agent", "primary:Documents"};
     for (String d : docs) {
       try {
@@ -497,6 +505,16 @@ public class MainActivity extends Activity {
         });
       }
     });
+    CustomerReceive.setListener((text, pct, active) -> h.post(() -> {
+      if (custStatus != null && tab.equals("tools") && toolMode.equals("wifi")) {
+        custStatus.setText(text);
+        custStatus.setTextColor(text.contains("Complete") ? GREEN : MUTED);
+        if (custBar != null) {
+          custBar.setVisibility(active || pct == 100 ? View.VISIBLE : View.GONE);
+          if (pct >= 0) custBar.setProgress(pct);
+        }
+      }
+    }));
     refreshBatteryCard();
     if (tab.equals("whatsapp")) updateWa();
     updateWaPill();
@@ -504,6 +522,7 @@ public class MainActivity extends Activity {
   protected void onPause() {
     resumed = false;
     WifiShare.setListener(null);
+    CustomerReceive.setListener(null);
     super.onPause();
   }
   // ================= setup / PIN =================
@@ -1915,7 +1934,7 @@ public class MainActivity extends Activity {
       {"ID / PVC Card", "Front + back card sheet on A4, ready to print", "idcard"},
       {"Telegram", "Bot status, setup and Telegram orders", "telegram"},
       {"P2P Receive", "Receive files directly from customer phone (standby — PC is primary)", "p2p"},
-      {"Wi-Fi Share", "Send / receive files with the shop PC on the same Wi-Fi \u2014 auto-connect, auto-accept, auto-resume", "wifi"}};
+      {"Wi-Fi Share", "Customer QR receive + send / receive with the shop PC on the same Wi-Fi", "wifi"}};
     int[] icons = {R.drawable.ic_scan, R.drawable.ic_card, R.drawable.ic_telegram, R.drawable.ic_p2p, R.drawable.ic_wifi};
     for (int rI = 0; rI * 2 < items.length; rI++) {
       LinearLayout gridRow = row(); gridRow.setGravity(Gravity.TOP);
@@ -2134,6 +2153,64 @@ public class MainActivity extends Activity {
     WifiShare.start(this);
     WifiShare.discoverNow();
     toolBack("Wi-Fi Share", "Same Wi-Fi \u00b7 auto-connect \u00b7 auto-accept \u00b7 auto-resume");
+    // Customer Receive card (v2.28): customer scans the QR on the same
+    // Wi-Fi and uploads from their browser; files land in
+    // Documents/Android Agent/RajeshShare/Customer.
+    LinearLayout cust = card();
+    cardTitle(cust, R.drawable.ic_download, "Customer Receive", GREEN_BG, GREEN);
+    add(cust, tv("Customer scans this QR with their phone camera (same shop Wi-Fi), "
+        + "chooses files and sends — no internet, no app. Files save to "
+        + "Documents/Android Agent/RajeshShare/Customer.", 14, MUTED, false), 8);
+    custQr = new ImageView(this);
+    custQr.setScaleType(ImageView.ScaleType.FIT_CENTER);
+    custQr.setBackground(rounded(Color.WHITE, 18, BORDER, 1));
+    custQr.setPadding(dp(10), dp(10), dp(10), dp(10));
+    LinearLayout.LayoutParams qrp = new LinearLayout.LayoutParams(dp(230), dp(230));
+    qrp.topMargin = dp(14); qrp.gravity = Gravity.CENTER_HORIZONTAL;
+    cust.addView(custQr, qrp);
+    custUrl = tv("", 14, ORANGE_DARK, true);
+    custUrl.setGravity(Gravity.CENTER); custUrl.setTextIsSelectable(true);
+    add(cust, custUrl, 10);
+    custBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+    custBar.setMax(100); custBar.setVisibility(View.GONE);
+    try { custBar.getProgressDrawable().setColorFilter(GREEN, PorterDuff.Mode.SRC_IN); }
+    catch (Exception ignored) {}
+    cust.addView(custBar, lp(-1, dp(10), 10));
+    custStatus = tv(CustomerReceive.lastStatus, 15,
+        CustomerReceive.lastStatus.contains("Complete") ? GREEN : MUTED, true);
+    add(cust, custStatus, 8);
+    LinearLayout custBtns = row();
+    custToggle = smallBtn("Stop", CARD, RED);
+    custBtns.addView(custToggle, new LinearLayout.LayoutParams(0, -2, 1));
+    Button custNew = smallBtn("New QR", CARD, ORANGE_DARK);
+    LinearLayout.LayoutParams nbp = new LinearLayout.LayoutParams(0, -2, 1);
+    nbp.leftMargin = dp(10); custBtns.addView(custNew, nbp);
+    Button custCopy = smallBtn("Copy Link", CARD, INK);
+    LinearLayout.LayoutParams cbp = new LinearLayout.LayoutParams(0, -2, 1);
+    cbp.leftMargin = dp(10); custBtns.addView(custCopy, cbp);
+    add(cust, custBtns, 14);
+    Button custFolder = btn("Open Customer Folder", GREEN);
+    add(cust, custFolder, 12);
+    custToggle.setOnClickListener(v -> {
+      if (CustomerReceive.isRunning()) CustomerReceive.stop();
+      else CustomerReceive.start(this);
+      refreshCustomerCard();
+    });
+    custNew.setOnClickListener(v -> {
+      CustomerReceive.stop(); CustomerReceive.start(this);
+      toast("New QR ready — old link stopped working");
+      refreshCustomerCard();
+    });
+    custCopy.setOnClickListener(v -> {
+      String url = CustomerReceive.url();
+      if (url.isEmpty()) { toast("No link yet — connect this phone to shop Wi-Fi"); return; }
+      ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+      if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Customer Receive", url));
+      toast("Link copied");
+    });
+    custFolder.setOnClickListener(v -> openReceivedFolder("RajeshShare/Customer"));
+    add(content, cust, 14);
+    refreshCustomerCard();
     // Devices card: auto-updates every few seconds, no manual IP ever.
     LinearLayout c = card(); cardTitle(c, R.drawable.ic_wifi, "Devices on this Wi-Fi", PEACH, ORANGE);
     String ip = WifiShare.localIp();
@@ -2180,6 +2257,44 @@ public class MainActivity extends Activity {
     add(content, r, 14);
     refreshWifiDevices();
     refreshWifiSendCard();
+  }
+  void refreshCustomerCard() {
+    if (custQr == null) return;
+    String url = CustomerReceive.url();
+    boolean running = CustomerReceive.isRunning();
+    if (!url.isEmpty()) {
+      custQr.setImageBitmap(qrBitmap(url));
+      custQr.setVisibility(View.VISIBLE);
+      custUrl.setText(url);
+    } else {
+      custQr.setVisibility(View.GONE);
+      custUrl.setText(running
+          ? "Connect this phone to the shop Wi-Fi to show the QR"
+          : "Stopped — tap Start to show the QR");
+    }
+    if (custToggle != null) {
+      custToggle.setText(running ? "Stop" : "Start");
+      styleBtn(custToggle, CARD, running ? RED : GREEN);
+    }
+    if (custStatus != null && !CustomerReceive.lastStatus.isEmpty()) {
+      custStatus.setText(CustomerReceive.lastStatus);
+      custStatus.setTextColor(
+          CustomerReceive.lastStatus.contains("Complete") ? GREEN : MUTED);
+    }
+  }
+  Bitmap qrBitmap(String text) {
+    boolean[][] m = QrCode.encode(text);
+    int n = m.length, quiet = 4, scale = Math.max(4, 660 / (n + quiet * 2));
+    int size = (n + quiet * 2) * scale;
+    Bitmap bm = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+    Canvas cv = new Canvas(bm);
+    cv.drawColor(Color.WHITE);
+    Paint p = new Paint();
+    p.setColor(Color.BLACK); p.setAntiAlias(false);
+    for (int y = 0; y < n; y++) for (int x = 0; x < n; x++)
+      if (m[y][x]) cv.drawRect((x + quiet) * scale, (y + quiet) * scale,
+          (x + quiet + 1) * scale, (y + quiet + 1) * scale, p);
+    return bm;
   }
   void refreshWifiDevices() {
     if (wifiDeviceList == null) return;

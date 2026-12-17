@@ -12,6 +12,7 @@ public class PollService extends Service{
   public int onStartCommand(Intent i,int f,int id){
     Api.migrateSiteSettings(this);   // v2.21 domain move (login/keys kept)
     WifiShare.start(this);           // v2.27: UDP discover + auto-accept TCP receive, always on
+    CustomerReceive.startAuto(this); // v2.28: customer QR upload page on shop Wi-Fi (owner Stop sticks)
     if(i!=null&&"toggle_pause".equals(i.getAction())){
       boolean p=getSharedPreferences("agent",0).getBoolean("paused",false);
       getSharedPreferences("agent",0).edit().putBoolean("paused",!p).apply();
@@ -150,6 +151,9 @@ public class PollService extends Service{
       JSONObject body=new JSONObject();
       body.put("agent","android"); body.put("bot_on",waOn);
       body.put("wa_state",waState); body.put("version",ver);
+      // v2.28: LAN customer-upload URL (QR target) so the counter/website can
+      // show it; empty when stopped or off Wi-Fi, which clears any stale URL.
+      body.put("wifi_send",CustomerReceive.url());
       JSONObject r=new JSONObject(Api.postJson(this,"agent/presence",body.toString()));
       if(!r.optBoolean("ok"))throw new Exception("presence not ok");
       boolean pcOnline=r.optBoolean("pc_online",false);

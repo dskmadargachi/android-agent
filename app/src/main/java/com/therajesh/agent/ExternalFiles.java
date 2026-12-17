@@ -26,7 +26,10 @@ public class ExternalFiles {
    *  receives can be large — never load them into memory). */
   public static String saveStream(Context ctx, String subfolder, String name,
                                   InputStream in, String mime) throws Exception {
-    String safe = name.replaceAll("[^A-Za-z0-9._ ()-]", "_");
+    // Keep Unicode (e.g. Bengali customer filenames); strip only path and
+    // filesystem-hostile characters.
+    String safe = name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
+    if (safe.isEmpty() || safe.equals(".") || safe.equals("..")) safe = "file";
     if (Build.VERSION.SDK_INT >= 29) {
       ContentValues v = new ContentValues();
       v.put(MediaStore.MediaColumns.DISPLAY_NAME, safe);
