@@ -36,13 +36,12 @@ public class MainActivity extends Activity {
   String tab = "queue"; boolean inDetail = false; boolean queuePolling=false; LinearLayout queueErr;
   Bitmap passportPhoto = null;
   String toolMode="menu"; java.util.List<Bitmap> scanPages=new ArrayList<>(); Bitmap idFront=null,idBack=null; WebView p2pView=null; TextView p2pStatus=null,tgStatus=null;
-  // Wi-Fi Share (v2.26) screen state
-  boolean resumed=false, unlocked=false, wifiSending=false;
+  // Wi-Fi Share (v2.27) screen state
+  boolean resumed=false, unlocked=false; int wifiSendJobs=0;
   LinearLayout wifiDeviceList=null; TextView wifiStatus=null, wifiPicked=null, wifiCode=null, wifiSelected=null;
-  ProgressBar wifiBar=null; Button wifiSendBtn=null;
+  ProgressBar wifiBar=null; Button wifiSendBtn=null; TextView wifiQueue=null;
   WifiShare.Device wifiDevice=null;
   java.util.List<Uri> wifiUris=new ArrayList<>();
-  String wifiShowingId=null;
 
   SharedPreferences sp() { return getSharedPreferences("agent", 0); }
   int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
@@ -338,17 +337,34 @@ public class MainActivity extends Activity {
     handleWifiIntent(i);
   }
   // Tapping a Wi-Fi Share notification: open the Wi-Fi Share screen (only
-  // past the PIN gate) and show the Accept/Reject popup for that request.
+  // past the PIN gate); the Open Folder action opens the received folder.
   void handleWifiIntent(Intent i) {
     if (i == null) return;
-    String id = i.getStringExtra("wifi_pending");
-    if (id == null) return;
-    i.removeExtra("wifi_pending");
+    boolean open = i.getBooleanExtra("wifi_open", false);
+    boolean folder = i.getBooleanExtra("wifi_open_folder", false);
+    if (!open && !folder) return;
+    i.removeExtra("wifi_open"); i.removeExtra("wifi_open_folder");
     new Handler(Looper.getMainLooper()).postDelayed(() -> {
       if (unlocked) { tab = "tools"; toolMode = "wifi"; home(); }
-      WifiShare.Incoming inc = WifiShare.pendingIncoming(id);
-      if (inc != null) showWifiIncoming(inc);
+      if (folder && unlocked) openWifiFolder();
     }, 350);
+  }
+  void openWifiFolder() {
+    String path = "Documents/Android Agent/RajeshShare";
+    String[] docs = {"primary:Documents/Android Agent/RajeshShare",
+        "primary:Documents/Android Agent", "primary:Documents"};
+    for (String d : docs) {
+      try {
+        Uri uri = android.provider.DocumentsContract.buildDocumentUri(
+            "com.android.externalstorage.documents", d);
+        Intent i = new Intent(Intent.ACTION_VIEW);
+        i.setDataAndType(uri, "vnd.android.document/directory");
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivity(i);
+        return;
+      } catch (Exception ignored) {}
+    }
+    toast("Received files are in " + path + " \u2014 open the Files app, then Documents");
   }
   protected void onDestroy() { h.removeCallbacksAndMessages(null); super.onDestroy(); }
   public void onBackPressed() {
@@ -471,17 +487,14 @@ public class MainActivity extends Activity {
         h.post(() -> {
           if (wifiStatus != null && tab.equals("tools") && toolMode.equals("wifi")) {
             wifiStatus.setText(text);
+            wifiStatus.setTextColor(text.contains("Complete") ? GREEN : MUTED);
             if (wifiBar != null) {
               wifiBar.setVisibility(active || pct == 100 ? View.VISIBLE : View.GONE);
               if (pct >= 0) wifiBar.setProgress(pct);
             }
+            if (wifiQueue != null) wifiQueue.setText(WifiShare.queueStatus());
           }
         });
-      }
-      public boolean onIncoming(WifiShare.Incoming inc) {
-        if (!resumed) return false;   // background: notification instead
-        new Handler(Looper.getMainLooper()).post(() -> showWifiIncoming(inc));
-        return true;
       }
     });
     refreshBatteryCard();
@@ -493,31 +506,6 @@ public class MainActivity extends Activity {
     WifiShare.setListener(null);
     super.onPause();
   }
-  void showWifiIncoming(WifiShare.Incoming inc) {
-    if (inc == null || inc.id.equals(wifiShowingId)) return;
-    if (WifiShare.pendingIncoming(inc.id) == null) return;
-    wifiShowingId = inc.id;
-    String msg = inc.sender + " wants to send:\n\n" + inc.file + "\n"
-        + WifiShare.fmtSize(inc.size) + "\nCode: " + inc.code
-        + (inc.offset > 0 ? "\n\nResuming — " + WifiShare.fmtSize(inc.offset)
-            + " already received, only the rest will come." : "")
-        + "\n\nCheck the code matches the sender screen.";
-    new AlertDialog.Builder(this)
-        .setTitle("Wi-Fi Share — incoming file")
-        .setMessage(msg)
-        .setPositiveButton("Accept", (d, w) -> {
-          wifiShowingId = null; WifiShare.decide(inc.id, true);
-          tab = "tools"; toolMode = "wifi"; if (unlocked) home();
-        })
-        .setNegativeButton("Reject", (d, w) -> {
-          wifiShowingId = null; WifiShare.decide(inc.id, false);
-        })
-        .setOnCancelListener(d -> {
-          wifiShowingId = null; WifiShare.decide(inc.id, false);
-        })
-        .show();
-  }
-
   // ================= setup / PIN =================
   void setup() {
     showScreen(false);
@@ -1927,7 +1915,7 @@ public class MainActivity extends Activity {
       {"ID / PVC Card", "Front + back card sheet on A4, ready to print", "idcard"},
       {"Telegram", "Bot status, setup and Telegram orders", "telegram"},
       {"P2P Receive", "Receive files directly from customer phone (standby — PC is primary)", "p2p"},
-      {"Wi-Fi Share", "Send / receive files with the shop PC on the same Wi-Fi — auto-connect, auto-resume", "wifi"}};
+      {"Wi-Fi Share", "Send / receive files with the shop PC on the same Wi-Fi \u2014 auto-connect, auto-accept, auto-resume", "wifi"}};
     int[] icons = {R.drawable.ic_scan, R.drawable.ic_card, R.drawable.ic_telegram, R.drawable.ic_p2p, R.drawable.ic_wifi};
     for (int rI = 0; rI * 2 < items.length; rI++) {
       LinearLayout gridRow = row(); gridRow.setGravity(Gravity.TOP);
@@ -2141,11 +2129,11 @@ public class MainActivity extends Activity {
     add(content, c, 14);
   }
 
-  // ================= Wi-Fi Share (v2.26) =================
+  // ================= Wi-Fi Share (v2.27) =================
   void wifiShare() {
     WifiShare.start(this);
     WifiShare.discoverNow();
-    toolBack("Wi-Fi Share", "Same Wi-Fi · auto-connect · auto-resume");
+    toolBack("Wi-Fi Share", "Same Wi-Fi \u00b7 auto-connect \u00b7 auto-accept \u00b7 auto-resume");
     // Devices card: auto-updates every few seconds, no manual IP ever.
     LinearLayout c = card(); cardTitle(c, R.drawable.ic_wifi, "Devices on this Wi-Fi", PEACH, ORANGE);
     String ip = WifiShare.localIp();
@@ -2178,13 +2166,17 @@ public class MainActivity extends Activity {
     try { wifiBar.getProgressDrawable().setColorFilter(ORANGE, PorterDuff.Mode.SRC_IN); }
     catch (Exception ignored) {}
     s.addView(wifiBar, lp(-1, dp(10), 8));
-    wifiStatus = tv(WifiShare.lastStatus == null ? "" : WifiShare.lastStatus, 14, MUTED, true);
+    wifiStatus = tv(WifiShare.lastStatus == null ? "" : WifiShare.lastStatus, 15,
+        WifiShare.lastStatus != null && WifiShare.lastStatus.contains("Complete") ? GREEN : MUTED, true);
     add(s, wifiStatus, 8);
+    wifiQueue = tv(WifiShare.queueStatus(), 13, MUTED, false); add(s, wifiQueue, 6);
     wifiSendBtn.setOnClickListener(v -> startWifiSend());
     add(content, s, 14);
     // Receive info card
     LinearLayout r = card(); cardTitle(r, R.drawable.ic_download, "Receive Files", GREEN_BG, GREEN);
-    add(r, tv("When the PC sends a file, an Accept / Reject popup shows the sender, file name, size and a 4-digit code — check the code matches the PC screen, then Accept.\n\nReceived files save to Documents/Android Agent/RajeshShare. If Wi-Fi drops mid-file, the transfer resumes by itself from where it stopped — the file is never lost and never needs restarting.", 14, MUTED, false), 8);
+    add(r, tv("Files from the PC or another phone are received automatically \u2014 no Accept / Reject, no code. Progress shows here and in the notification, and finishes at \u2713 Complete \u2014 100%. Multiple files wait in a queue and come one by one.\n\nReceived files save to Documents/Android Agent/RajeshShare. If Wi-Fi drops mid-file, the transfer resumes by itself from where it stopped \u2014 the file is never lost and never needs restarting.", 14, MUTED, false), 8);
+    Button openFolder = btn("Open Received Folder", GREEN); add(r, openFolder, 14);
+    openFolder.setOnClickListener(v -> openWifiFolder());
     add(content, r, 14);
     refreshWifiDevices();
     refreshWifiSendCard();
@@ -2248,44 +2240,61 @@ public class MainActivity extends Activity {
       if (wifiUris.size() > 1) sb.append("\nTotal: ").append(WifiShare.fmtSize(total));
       wifiPicked.setText(sb.toString());
     }
-    if (wifiSendBtn != null)
-      wifiSendBtn.setEnabled(!wifiSending && wifiDevice != null && !wifiUris.isEmpty());
+    if (wifiSendBtn != null) {
+      wifiSendBtn.setText(wifiSendJobs > 0
+          ? "Add to Queue (" + wifiSendJobs + " sending/queued)" : "Send");
+      wifiSendBtn.setEnabled(wifiDevice != null && !wifiUris.isEmpty());
+    }
   }
   void startWifiSend() {
     if (wifiDevice == null) { toast("Wait for the PC to appear, then tap it"); return; }
     if (wifiUris.isEmpty()) { toast("Choose files first"); return; }
-    wifiSending = true;
+    wifiSendJobs++;
+    final java.util.List<Uri> send = new ArrayList<>(wifiUris);
+    wifiUris.clear();   // free the picker at once: more files can queue up
     refreshWifiSendCard();
     if (wifiBar != null) { wifiBar.setVisibility(View.VISIBLE); wifiBar.setProgress(0); }
-    if (wifiStatus != null) wifiStatus.setText("Preparing…");
-    final java.util.List<Uri> send = new ArrayList<>(wifiUris);
+    if (wifiStatus != null) wifiStatus.setText(wifiSendJobs > 1
+        ? "Queued \u2014 will send automatically after the current transfer\u2026"
+        : "Preparing\u2026");
     WifiShare.sendFiles(this, wifiDevice, send, new WifiShare.SendCallback() {
       public void onCode(String code) {
         h.post(() -> { if (wifiCode != null)
-          wifiCode.setText("Code: " + code + " — the same code shows on the receiver"); });
+          wifiCode.setText("Direct transfer \u2014 the receiver auto-accepts, no code or confirmation needed."); });
       }
       public void onProgress(String text, int pct) {
         h.post(() -> {
-          if (wifiStatus != null) wifiStatus.setText(text);
+          if (wifiStatus != null) {
+            wifiStatus.setText(text);
+            wifiStatus.setTextColor(text.contains("Complete") ? GREEN : MUTED);
+          }
           if (wifiBar != null && pct >= 0) {
             wifiBar.setVisibility(View.VISIBLE); wifiBar.setProgress(pct);
           }
+          if (wifiQueue != null) wifiQueue.setText(WifiShare.queueStatus());
         });
       }
       public void onDone(String summary) {
         h.post(() -> {
-          wifiSending = false;
-          if (wifiStatus != null) wifiStatus.setText(summary);
-          if (wifiBar != null) wifiBar.setProgress(100);
-          wifiUris.clear();
+          wifiSendJobs = Math.max(0, wifiSendJobs - 1);
+          boolean complete = summary.contains("Complete");
+          if (wifiStatus != null) {
+            wifiStatus.setText(summary);
+            wifiStatus.setTextColor(complete ? GREEN : MUTED);
+          }
+          if (wifiBar != null && complete) {
+            wifiBar.setVisibility(View.VISIBLE); wifiBar.setProgress(100);
+          }
+          if (wifiQueue != null) wifiQueue.setText(WifiShare.queueStatus());
           toast(summary);
           refreshWifiSendCard();
         });
       }
       public void onError(String message) {
         h.post(() -> {
-          wifiSending = false;
-          if (wifiStatus != null) wifiStatus.setText(message);
+          wifiSendJobs = Math.max(0, wifiSendJobs - 1);
+          if (wifiStatus != null) { wifiStatus.setText(message); wifiStatus.setTextColor(RED); }
+          if (wifiQueue != null) wifiQueue.setText(WifiShare.queueStatus());
           toast(message);
           refreshWifiSendCard();
         });

@@ -1,5 +1,5 @@
 package com.therajesh.agent;
-// Wi-Fi Share (v2.26): send/receive files with the shop PC (Windows Agent)
+// Wi-Fi Share (v2.27): send/receive files with the shop PC (Windows Agent)
 // and other Android Agents on the same Wi-Fi. No internet, no manual IP.
 //
 // Protocol (must match Windows Agent):
@@ -15,17 +15,20 @@ package com.therajesh.agent;
 //     sender -> one JSON header line
 //       {"app":"rajesh-wifi-share","name":sender,"file":filename,
 //        "size":bytes,"code":"4-digit","sha256":hex}
-//     receiver shows Accept/Reject (sender/file/size/code), then replies
+//     receiver AUTO-ACCEPTS immediately (v2.27: no Accept/Reject popup,
+//     no code confirmation — direct transfer) and replies
 //       "OK <offset>\n"  (offset = bytes already held in the .part file,
-//                          0 for a fresh file)   or   "NO\n"
+//                          0 for a fresh file)
 //     sender streams the file starting at <offset> (resume), receiver
 //     appends to its .part file, verifies SHA-256 of the whole file, only
 //     then moves it to Documents/Android Agent/RajeshShare and replies
 //       "DONE\n"   (or "ERR sha256\n" after discarding a corrupt .part,
 //                   so the sender retries cleanly from 0)
 //   Sender auto-retries up to 5 times with backoff on any drop/error
-//   (never after an explicit NO). A transfer the owner already accepted
-//   auto-resumes without a second popup for 30 minutes.
+//   (never after an explicit NO from an older receiver). Multiple files
+//   and batches go through FIFO queues on both sides (one transfer at a
+//   time, the rest wait in line); both sides end at a clear
+//   "Complete — 100%" status.
 import android.app.*; import android.content.*; import android.net.Uri;
 import android.net.wifi.WifiManager; import android.os.Build;
 import android.provider.OpenableColumns;
@@ -40,8 +43,6 @@ public class WifiShare {
   static final int ANNOUNCE_MS = 5000;          // auto-connect cadence
   static final long DEVICE_TTL_MS = 16000;      // drop unseen devices
   static final int MAX_RETRIES = 5;             // sender retries after 1st try
-  static final long ACCEPT_MEMORY_MS = 30 * 60 * 1000L;
-  static final int NOTIF_INCOMING = 47831;
   static final int NOTIF_PROGRESS = 47832;
   static final int NOTIF_DONE = 47833;
 
@@ -53,14 +54,10 @@ public class WifiShare {
   public static class Incoming {
     public String id, sender, file, code, sha256, ip;
     public long size, offset;
-    final CountDownLatch latch = new CountDownLatch(1);
-    volatile Boolean decision = null;
   }
   public interface Listener {
     void onDevicesChanged();
     void onProgress(String text, int pct, boolean active);
-    /** Return true if a confirm dialog was shown in the foreground UI. */
-    boolean onIncoming(Incoming inc);
   }
   public interface SendCallback {
     void onCode(String code);
@@ -76,8 +73,21 @@ public class WifiShare {
   static ServerSocket tcp;
   static WifiManager.MulticastLock multicastLock;
   static final ConcurrentHashMap<String, Device> devices = new ConcurrentHashMap<>();
-  static final ConcurrentHashMap<String, Incoming> pending = new ConcurrentHashMap<>();
-  static final Object receiveLock = new Object();   // one receive at a time
+  // FIFO transfer queues: one send batch / one receive at a time, extra
+  // files and batches wait in line instead of colliding or being dropped.
+  static final ExecutorService sendQueue = Executors.newSingleThreadExecutor(r -> {
+    Thread t = new Thread(r, "wifi-share-send-queue"); t.setDaemon(true); return t; });
+  static final ExecutorService receiveQueue = Executors.newSingleThreadExecutor(r -> {
+    Thread t = new Thread(r, "wifi-share-recv-queue"); t.setDaemon(true); return t; });
+  static final java.util.concurrent.atomic.AtomicInteger sendJobsWaiting =
+      new java.util.concurrent.atomic.AtomicInteger(0);
+  static final java.util.concurrent.atomic.AtomicInteger receiveWaiting =
+      new java.util.concurrent.atomic.AtomicInteger(0);
+  public static String queueStatus() {
+    int sq = sendJobsWaiting.get(), rq = receiveWaiting.get();
+    if (sq == 0 && rq == 0) return "";
+    return "Queue: " + sq + " send batch(es) sending/queued \u00b7 " + rq + " receive(s) receiving/queued";
+  }
   static volatile String lastStatus = "";
   static volatile int lastPct = -1;
   static volatile boolean transferring = false;
@@ -114,9 +124,6 @@ public class WifiShare {
     List<Device> out = new ArrayList<>(devices.values());
     Collections.sort(out, (a, b) -> a.name.compareToIgnoreCase(b.name));
     return out;
-  }
-  public static Incoming pendingIncoming(String id) {
-    return id == null ? null : pending.get(id);
   }
   public static String deviceName(Context ctx) {
     try {
@@ -296,38 +303,6 @@ public class WifiShare {
         ? new Notification.Builder(appCtx, channel)
         : new Notification.Builder(appCtx);
   }
-  static void notifyIncoming(Incoming inc) {
-    try {
-      Intent open = new Intent(appCtx, MainActivity.class);
-      open.putExtra("wifi_pending", inc.id);
-      open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-      PendingIntent content = PendingIntent.getActivity(appCtx, inc.id.hashCode(), open,
-          PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-      Intent acc = new Intent(appCtx, PollService.class);
-      acc.setAction("wifi_accept"); acc.putExtra("wifi_id", inc.id);
-      Intent rej = new Intent(appCtx, PollService.class);
-      rej.setAction("wifi_reject"); rej.putExtra("wifi_id", inc.id);
-      PendingIntent pa = PendingIntent.getService(appCtx, inc.id.hashCode() + 1, acc,
-          PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-      PendingIntent pr = PendingIntent.getService(appCtx, inc.id.hashCode() + 2, rej,
-          PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-      Notification n = notifBuilder()
-          .setContentTitle("Wi-Fi Share — incoming file")
-          .setContentText(inc.sender + " wants to send " + inc.file
-              + " (" + fmtSize(inc.size) + ") · Code " + inc.code)
-          .setStyle(new Notification.BigTextStyle().bigText(
-              inc.sender + " wants to send:\n" + inc.file + "\n"
-              + fmtSize(inc.size) + " · Code " + inc.code
-              + (inc.offset > 0 ? "\nResuming — " + fmtSize(inc.offset) + " already received" : "")))
-          .setSmallIcon(android.R.drawable.stat_sys_download)
-          .setContentIntent(content).setAutoCancel(false).setOngoing(true)
-          .addAction(android.R.drawable.ic_menu_send, "Accept", pa)
-          .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Reject", pr)
-          .build();
-      NotificationManager nm = notifMgr();
-      if (nm != null) nm.notify(NOTIF_INCOMING, n);
-    } catch (Exception ignored) {}
-  }
   static void notifyProgress(String text, int pct) {
     try {
       Intent open = new Intent(appCtx, MainActivity.class);
@@ -351,30 +326,26 @@ public class WifiShare {
       if (nm == null) return;
       nm.cancel(NOTIF_PROGRESS);
       Intent open = new Intent(appCtx, MainActivity.class);
+      open.putExtra("wifi_open", true);
       open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
       PendingIntent content = PendingIntent.getActivity(appCtx, 47834, open,
           PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+      Intent folder = new Intent(appCtx, MainActivity.class);
+      folder.putExtra("wifi_open_folder", true);
+      folder.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+      PendingIntent folderPi = PendingIntent.getActivity(appCtx, 47835, folder,
+          PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
       nm.notify(NOTIF_DONE, notifBuilder()
-          .setContentTitle("Wi-Fi Share").setContentText(text)
+          .setContentTitle("Wi-Fi Share — Complete 100%").setContentText(text)
+          .setStyle(new Notification.BigTextStyle().bigText(text))
           .setSmallIcon(android.R.drawable.stat_sys_download_done)
-          .setContentIntent(content).setAutoCancel(true).build());
-    } catch (Exception ignored) {}
-  }
-  static void cancelIncomingNotif() {
-    try {
-      NotificationManager nm = notifMgr();
-      if (nm != null) nm.cancel(NOTIF_INCOMING);
+          .setContentIntent(content).setAutoCancel(true)
+          .addAction(android.R.drawable.ic_menu_view, "Open Folder", folderPi)
+          .build());
     } catch (Exception ignored) {}
   }
 
   // ================= receiving =================
-  public static void decide(String id, boolean accept) {
-    Incoming inc = id == null ? null : pending.get(id);
-    if (inc == null) return;
-    inc.decision = accept;
-    inc.latch.countDown();
-    cancelIncomingNotif();
-  }
   static void tcpLoop() {
     while (started) {
       try {
@@ -385,10 +356,11 @@ public class WifiShare {
           tcp = s;
         }
         final Socket sock = tcp.accept();
-        Thread t = new Thread(() -> {
-          synchronized (receiveLock) { handleReceive(sock); }
-        }, "wifi-share-recv");
-        t.setDaemon(true); t.start();
+        receiveWaiting.incrementAndGet();
+        receiveQueue.execute(() -> {
+          try { handleReceive(sock); }
+          finally { receiveWaiting.decrementAndGet(); }
+        });
       } catch (Exception e) {
         if (!started) return;
         try { if (tcp != null) tcp.close(); } catch (Exception ignored) {}
@@ -413,32 +385,10 @@ public class WifiShare {
     if (n.length() > 120) n = n.substring(n.length() - 120);
     return n;
   }
-  static boolean recentlyAccepted(String sha256) {
-    if (sha256 == null || sha256.isEmpty()) return false;
-    try {
-      SharedPreferences sp = appCtx.getSharedPreferences("agent", 0);
-      JSONObject o = new JSONObject(sp.getString("wifi_accepted", "{}"));
-      return o.optLong(sha256, 0) > System.currentTimeMillis();
-    } catch (Exception e) { return false; }
-  }
-  static void rememberAccepted(String sha256) {
-    if (sha256 == null || sha256.isEmpty()) return;
-    try {
-      SharedPreferences sp = appCtx.getSharedPreferences("agent", 0);
-      JSONObject o = new JSONObject(sp.getString("wifi_accepted", "{}"));
-      long now = System.currentTimeMillis();
-      List<String> dead = new ArrayList<>();
-      Iterator<String> it = o.keys();
-      while (it.hasNext()) { String k = it.next(); if (o.optLong(k, 0) < now) dead.add(k); }
-      for (String k : dead) o.remove(k);
-      o.put(sha256, now + ACCEPT_MEMORY_MS);
-      sp.edit().putString("wifi_accepted", o.toString()).apply();
-    } catch (Exception ignored) {}
-  }
   static void handleReceive(Socket sock) {
     Incoming inc = null;
     try {
-      sock.setSoTimeout(180000);           // owner may take a while to accept
+      sock.setSoTimeout(60000);            // header is already on its way
       sock.setTcpNoDelay(true);
       BufferedInputStream in = new BufferedInputStream(sock.getInputStream(), 65536);
       OutputStream out = sock.getOutputStream();
@@ -468,22 +418,14 @@ public class WifiShare {
       }
       inc.offset = offset;
 
-      boolean accept;
-      if (recentlyAccepted(inc.sha256)) {
-        accept = true;                      // auto-resume, no second popup
-      } else {
-        pending.put(inc.id, inc);
-        boolean shown = false;
-        Listener l = listener;
-        if (l != null) try { shown = l.onIncoming(inc); } catch (Exception ignored) {}
-        if (!shown) notifyIncoming(inc);
-        boolean answered = inc.latch.await(120, TimeUnit.SECONDS);
-        pending.remove(inc.id);
-        cancelIncomingNotif();
-        accept = answered && Boolean.TRUE.equals(inc.decision);
-      }
-      if (!accept) { writeLine(out, "NO"); return; }
-      rememberAccepted(inc.sha256);
+      // v2.27: auto-accept — direct transfer, no Accept/Reject, no code.
+      int queued = Math.max(0, receiveWaiting.get() - 1);
+      progress("Receiving " + inc.file + " from " + inc.sender + " — "
+          + (inc.size == 0 ? 100 : (int) (offset * 100 / inc.size)) + "% ("
+          + fmtSize(offset) + " / " + fmtSize(inc.size) + ")"
+          + (offset > 0 ? " · resuming" : "")
+          + (queued > 0 ? " · " + queued + " more in queue" : ""),
+          inc.size == 0 ? 100 : (int) (offset * 100 / inc.size), true);
       writeLine(out, "OK " + offset);
 
       sock.setSoTimeout(60000);             // drop detection while streaming
@@ -528,14 +470,16 @@ public class WifiShare {
       } finally { fin.close(); }
       part.delete();
       writeLine(out, "DONE");
-      progress("Received " + inc.file + " — saved to " + where, 100, false);
-      notifyDone("Received " + inc.file + " (" + fmtSize(inc.size) + ") — " + where);
+      String doneText = "\u2713 Complete \u2014 100% \u00b7 Received " + inc.file
+          + " (" + fmtSize(inc.size) + ") from " + inc.sender
+          + " \u00b7 Saved to " + where;
+      progress(doneText, 100, false);
+      notifyDone(doneText);
     } catch (Exception e) {
       // .part (if any) stays on disk for resume; sender retries by itself.
       if (inc != null)
         progress("Receive interrupted (" + inc.file + ") — will resume automatically", -1, false);
     } finally {
-      if (inc != null) pending.remove(inc.id);
       try { sock.close(); } catch (Exception ignored) {}
     }
   }
@@ -546,20 +490,46 @@ public class WifiShare {
                                final List<Uri> uris, final SendCallback cb) {
     final Context c = ctx.getApplicationContext();
     start(c);
-    Thread t = new Thread(() -> {
+    final List<Uri> batch = new ArrayList<>(uris);
+    int ahead = sendJobsWaiting.getAndIncrement();
+    if (ahead > 0)
+      cb.onProgress("Queued \u2014 " + ahead + " send batch(es) ahead of "
+          + batch.size() + " file(s) to " + device.name
+          + ". They will send automatically in order.", -1);
+    sendQueue.execute(() -> {
+      try {
       String code = String.format(Locale.US, "%04d", new Random().nextInt(10000));
       cb.onCode(code);
       int okCount = 0; String lastError = "";
-      for (int i = 0; i < uris.size(); i++) {
-        Uri uri = uris.get(i);
+      for (int i = 0; i < batch.size(); i++) {
+        Uri uri = batch.get(i);
         String name = "file"; long size = -1;
         try {
           CursorInfo ci = queryUri(c, uri);
           name = sanitize(ci.name); size = ci.size;
         } catch (Exception ignored) {}
+        final int idx = i;
+        SendCallback wrapped = new SendCallback() {
+          public void onCode(String cd) { cb.onCode(cd); }
+          public void onProgress(String text, int pct) {
+            if (pct >= 0 && batch.size() > 1) {
+              int overall = (int) ((idx + pct / 100.0) * 100 / batch.size());
+              cb.onProgress(text + " \u00b7 Overall " + overall + "%", overall);
+            } else cb.onProgress(text, pct);
+          }
+          public void onDone(String summary) { cb.onDone(summary); }
+          public void onError(String message) { cb.onError(message); }
+        };
         try {
-          sendOne(c, device, uri, name, size, code, i + 1, uris.size(), cb);
+          sendOne(c, device, uri, name, size, code, i + 1, batch.size(), wrapped);
           okCount++;
+          int overall = (int) (okCount * 100.0 / batch.size());
+          String doneOne = "\u2713 Complete \u2014 100% \u00b7 "
+              + (batch.size() > 1 ? "(" + (i + 1) + "/" + batch.size() + ") " : "")
+              + name + " sent to " + device.name;
+          cb.onProgress(doneOne + (batch.size() > 1 ? " \u00b7 Overall " + overall + "%" : ""),
+              overall);
+          progress(doneOne, overall, batch.size() > 1 && i + 1 < batch.size());
         } catch (Rejected r) {
           lastError = name + " was rejected on " + device.name;
           cb.onProgress(lastError, -1);
@@ -570,14 +540,18 @@ public class WifiShare {
           progress(lastError, -1, false);
         }
       }
-      if (okCount == uris.size())
-        cb.onDone(uris.size() == 1 ? "Sent 1 file to " + device.name
-            : "Sent " + okCount + " files to " + device.name);
-      else if (okCount > 0)
-        cb.onDone("Sent " + okCount + " of " + uris.size() + " files. " + lastError);
+      if (okCount == batch.size()) {
+        String doneAll = "\u2713 Complete \u2014 100% \u00b7 Sent "
+            + (batch.size() == 1 ? "1 file" : okCount + " files")
+            + " to " + device.name;
+        progress(doneAll, 100, false);
+        cb.onDone(doneAll);
+      } else if (okCount > 0)
+        cb.onDone("Finished \u2014 sent " + okCount + " of " + batch.size()
+            + " files to " + device.name + ". " + lastError);
       else cb.onError(lastError.isEmpty() ? "Send failed" : lastError);
-    }, "wifi-share-send");
-    t.setDaemon(true); t.start();
+      } finally { sendJobsWaiting.decrementAndGet(); }
+    });
   }
   static class CursorInfo { String name = "file"; long size = -1; }
   static CursorInfo queryUri(Context c, Uri uri) {
@@ -650,15 +624,15 @@ public class WifiShare {
     try {
       sock.connect(new InetSocketAddress(device.ip, device.port), 10000);
       sock.setTcpNoDelay(true);
-      sock.setSoTimeout(150000);            // waiting for Accept/Reject
+      sock.setSoTimeout(600000);            // auto-accept; may wait in receiver queue
       OutputStream out = new BufferedOutputStream(sock.getOutputStream(), 65536);
       BufferedInputStream in = new BufferedInputStream(sock.getInputStream(), 8192);
       JSONObject h = new JSONObject();
       h.put("app", APP); h.put("name", deviceName(c)); h.put("file", name);
       h.put("size", size); h.put("code", code); h.put("sha256", sha);
       out.write((h.toString() + "\n").getBytes("UTF-8")); out.flush();
-      cb.onProgress("Waiting for " + device.name + " to accept " + name
-          + " (code " + code + ")…", -1);
+      cb.onProgress("Sending " + name + " to " + device.name
+          + " \u2014 direct, auto-accept (no confirmation needed)\u2026", -1);
       String reply = readLine(in, 4096);
       if (reply == null) throw new IOException("No reply from " + device.name);
       reply = reply.trim();
@@ -701,7 +675,7 @@ public class WifiShare {
       if (done == null) throw new IOException("Connection lost before DONE");
       done = done.trim();
       if (!done.equals("DONE")) throw new IOException("Receiver said: " + done);
-      progress("Sent " + name + " to " + device.name, 100, false);
+      progress("\u2713 Complete \u2014 100% \u00b7 " + name + " sent to " + device.name, 100, false);
     } finally {
       try { sock.close(); } catch (Exception ignored) {}
     }
