@@ -1,0 +1,9 @@
+Android Agent v2.31 — professional redesign + motion graphics (owner delegated design 2026-12-18)
+- Ink hero card on Queue (live pulse dot, bot state, equal today stats, Auto Coordination row inside hero, default ON)
+- Dark floating bottom nav, orange selected pill with pop animation
+- Shop-brand orange #EA580C on warm cream; 16dp-radius gradient primary buttons, press-scale motion
+- Segmented queue filter; order cards with status accent bar + chevron; new-order entrance animation
+- Tools reorganised: featured Wi-Fi Share card, grouped Print & Scan / Customer Files / Bots list rows
+- Passport step layout (1 Photo, 2 Options, 3 Make & Print); Counter quick actions; grouped Settings/WhatsApp/Wi-Fi sections
+- Motion: staggered card entrance, tab transition, nav pop, button press, live-dot pulse, animated Wi-Fi progress; respects animator scale off
+- Logic unchanged: queue, cash approve/reject, WhatsApp bot/pairing, auto coordination, passport, scanner, ID card, Telegram, P2P, Wi-Fi Share + Customer Accept/Reject, settings/log/update

@@ -1,11 +1,12 @@
 package com.therajesh.agent;
-// Android Agent UI — Swiss-minimalist redesign (owner spec 2026-12-16):
-// Warm Alabaster canvas, pure-white 24dp cards with hairline border, coral
-// #FF5A1F accents/glows, jet-black CTAs, emerald live dots, floating pill
-// bottom nav with coral circular active icon. Vector icons only.
+// Android Agent UI — v2.31 professional redesign (owner delegated design
+// 2026-12-18 + motion graphics): warm cream canvas, ink hero + dark floating
+// nav, shop-brand orange #EA580C, grouped tools/settings, step-wise passport,
+// staggered card entrance, press scale, live-dot pulse, animated progress.
+// Vector icons only (Material Symbols Rounded, filled).
 // Owner interface is English. All behaviour (queue/detail/counter/passport/
 // WhatsApp/settings/setup/PIN/printing) is unchanged from the previous UI.
-import android.app.*; import android.content.*; import android.content.res.ColorStateList;
+import android.animation.*; import android.app.*; import android.content.*; import android.content.res.ColorStateList;
 import android.graphics.*; import android.graphics.drawable.*; import android.graphics.pdf.PdfRenderer;
 import android.hardware.usb.*; import android.net.Uri; import android.os.*; import android.print.*;
 import android.text.InputType; import android.webkit.*; import android.text.TextUtils; import android.view.*; import android.widget.*;
@@ -13,11 +14,12 @@ import org.json.*; import java.io.*; import java.util.*;
 
 public class MainActivity extends Activity {
   // ---- palette (from the preview mockups) ----
-  static final int CREAM = 0xFFF8F7F5, INK = 0xFF141414, MUTED = 0xFF6B7280,
-      ORANGE = 0xFFFF5A1F, ORANGE_DARK = 0xFFD9430D, AMBER = 0xFFFF7A45,
-      PEACH = 0xFFFFF1EA, CARD = 0xFFFFFFFF, BORDER = 0xFFEAE8E3,
-      GREEN = 0xFF10B981, GREEN_BG = 0xFFDFF7EE, RED = 0xFFD92D20,
-      RED_BG = 0xFFFDECEA, WHITE85 = 0xFF6B7280, WHITE25 = 0xFFFFFFFF;
+  static final int CREAM = 0xFFFAF6F0, INK = 0xFF201713, MUTED = 0xFF7A6F66,
+      ORANGE = 0xFFEA580C, ORANGE_DARK = 0xFFC2410C, AMBER = 0xFFF97316,
+      PEACH = 0xFFFFF1E6, CARD = 0xFFFFFFFF, BORDER = 0xFFEDE3D8,
+      GREEN = 0xFF059669, GREEN_BG = 0xFFDCF5EA, RED = 0xFFDC2626,
+      RED_BG = 0xFFFDECEA, WHITE85 = 0xFF8A7D72, WHITE25 = 0xFFFFFFFF,
+      INK_SOFT = 0xFF2E211B, NAV_MUTED = 0xFFB8A99C;
 
   LinearLayout content, navBar, navWrap, list;
   ScrollView scroll;
@@ -47,6 +49,43 @@ public class MainActivity extends Activity {
   WifiShare.Device wifiDevice=null;
   java.util.List<Uri> wifiUris=new ArrayList<>();
 
+  android.animation.ObjectAnimator pulseAnim;
+  java.util.Set<String> seenOrderIds = new java.util.HashSet<>();
+  boolean motionOn() {
+    try { return android.provider.Settings.Global.getFloat(
+        getContentResolver(), android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f; }
+    catch (Exception e) { return true; }
+  }
+  void animateIn(View v, int delayMs) { // staggered fade + rise, 280ms
+    if (!motionOn() || v == null) return;
+    v.setAlpha(0f); v.setTranslationY(dp(14));
+    v.animate().alpha(1f).translationY(0f).setStartDelay(delayMs)
+        .setDuration(280).setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();
+  }
+  void pressAnim(final View v) { // tactile press scale, click still fires
+    v.setOnTouchListener((view, ev) -> {
+      if (!motionOn()) return false;
+      if (ev.getAction() == MotionEvent.ACTION_DOWN)
+        view.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).start();
+      else if (ev.getAction() == MotionEvent.ACTION_UP
+          || ev.getAction() == MotionEvent.ACTION_CANCEL)
+        view.animate().scaleX(1f).scaleY(1f).setDuration(160)
+            .setInterpolator(new android.view.animation.OvershootInterpolator(1.4f)).start();
+      return false;
+    });
+  }
+  View liveDot(int color) { // pulsing live/online dot
+    View d = new View(this);
+    d.setBackground(rounded(color, 999, 0, 0));
+    d.setLayoutParams(new LinearLayout.LayoutParams(dp(9), dp(9)));
+    if (motionOn()) {
+      pulseAnim = android.animation.ObjectAnimator.ofFloat(d, "alpha", 1f, 0.35f);
+      pulseAnim.setDuration(900); pulseAnim.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+      pulseAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+      pulseAnim.start();
+    }
+    return d;
+  }
   SharedPreferences sp() { return getSharedPreferences("agent", 0); }
   int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
   void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
@@ -80,8 +119,8 @@ public class MainActivity extends Activity {
   LinearLayout iconTile(int res, int bg, int fg, int tileDp, int iconDp) {
     LinearLayout t = new LinearLayout(this);
     t.setGravity(Gravity.CENTER);
-    t.setBackground(bg == PEACH ? gradDiag(0xFFFFE4D6, 0xFFFFF1EA, 17)
-        : rounded(bg, 17, 0, 0));
+    t.setBackground(bg == PEACH ? gradDiag(0xFFFFE4D6, 0xFFFFF1E6, 14)
+        : rounded(bg, 14, 0, 0));
     t.addView(icon(res, fg, iconDp));
     t.setLayoutParams(new LinearLayout.LayoutParams(dp(tileDp), dp(tileDp)));
     return t;
@@ -124,7 +163,14 @@ public class MainActivity extends Activity {
     p.topMargin = dp(top);
     return p;
   }
-  void add(LinearLayout parent, View child, int top) { parent.addView(child, lp(-1, -2, top)); }
+  void add(LinearLayout parent, View child, int top) {
+    parent.addView(child, lp(-1, -2, top));
+    if (parent == content) animateIn(child, Math.min(parent.getChildCount(), 7) * 45);
+  }
+  void sectionLabel(String text) {
+    TextView t = label(text); t.setTextColor(ORANGE_DARK);
+    add(content, t, 20);
+  }
   LinearLayout row() {
     LinearLayout r = new LinearLayout(this);
     r.setOrientation(LinearLayout.HORIZONTAL);
@@ -134,8 +180,8 @@ public class MainActivity extends Activity {
   LinearLayout card() { // white 24dp card, hairline border, soft shadow
     LinearLayout c = new LinearLayout(this);
     c.setOrientation(LinearLayout.VERTICAL);
-    c.setBackground(rounded(CARD, 24, BORDER, 1));
-    c.setElevation(dp(2)); c.setPadding(dp(18), dp(18), dp(18), dp(18));
+    c.setBackground(rounded(CARD, 20, BORDER, 1));
+    c.setElevation(dp(1)); c.setPadding(dp(18), dp(18), dp(18), dp(18));
     return c;
   }
   TextView pill(String s, int bg, int fg) {
@@ -183,12 +229,12 @@ public class MainActivity extends Activity {
     return 0;
   }
   void styleBtn(Button b, int bg, int fg) {
-    Drawable base = bg == CARD ? pressable(CARD, 999, BORDER, 1)
-        : bg == PEACH ? pressable(PEACH, 999, 0, 0)
-        : bg == ORANGE ? rounded(INK, 999, 0, 0)
-        : grad(bg, darken(bg), 999);
+    Drawable base = bg == CARD ? pressable(CARD, 16, BORDER, 1)
+        : bg == PEACH ? pressable(PEACH, 16, 0, 0)
+        : bg == ORANGE ? grad(AMBER, ORANGE_DARK, 16)
+        : grad(bg, darken(bg), 16);
     b.setBackground(new RippleDrawable(ColorStateList.valueOf(
-        fg == Color.WHITE ? 0x33FFFFFF : 0x22FF5A1F), base, null));
+        fg == Color.WHITE ? 0x33FFFFFF : 0x22EA580C), base, null));
     b.setTextColor(fg);
     int res = btnIconRes(b.getText().toString());
     if (res != 0) {
@@ -203,14 +249,14 @@ public class MainActivity extends Activity {
     b.setText(s); b.setAllCaps(false); b.setTextSize(16);
     b.setTypeface(null, Typeface.BOLD);
     b.setStateListAnimator(null);
-    b.setMinHeight(dp(54)); b.setElevation(dp(3)); b.setPadding(dp(18), dp(13), dp(18), dp(13));
-    styleBtn(b, bg, Color.WHITE);
+    b.setMinHeight(dp(52)); b.setElevation(dp(2)); b.setPadding(dp(18), dp(13), dp(18), dp(13));
+    styleBtn(b, bg, Color.WHITE); pressAnim(b);
     return b;
   }
   Button outlineBtn(String s, int fg, int border) {
     Button b = btn(s, CARD);
-    b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22FF5A1F),
-        pressable(CARD, 999, border, 1), null));
+    b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22EA580C),
+        pressable(CARD, 16, border, 1), null));
     b.setTextColor(fg); b.setElevation(dp(1));
     int res = btnIconRes(s);
     if (res != 0) { Drawable d = getDrawable(res).mutate(); d.setTint(fg);
@@ -221,12 +267,12 @@ public class MainActivity extends Activity {
   Button smallBtn(String s, int bg, int fg) {
     Button b = btn(s, bg);
     b.setTextColor(fg); b.setTextSize(14);
-    b.setMinHeight(dp(40)); b.setMinWidth(0); b.setMinimumWidth(0);
+    b.setMinHeight(dp(44)); b.setMinWidth(0); b.setMinimumWidth(0);
     b.setSingleLine(true); b.setEllipsize(TextUtils.TruncateAt.END);
     b.setPadding(dp(14), dp(8), dp(14), dp(8));
     styleBtn(b, bg, fg);
-    b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22FF5A1F),
-        pressable(bg, 999, bg == CARD ? BORDER : 0, bg == CARD ? 1 : 0), null));
+    b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22EA580C),
+        pressable(bg, 12, bg == CARD ? BORDER : 0, bg == CARD ? 1 : 0), null));
     return b;
   }
   EditText input(String hint, int type) {
@@ -234,7 +280,7 @@ public class MainActivity extends Activity {
     e.setHint(hint); e.setHintTextColor(0xFF9CA3AF);
     e.setTextSize(16); e.setTextColor(INK); e.setSingleLine(true);
     e.setInputType(type);
-    e.setBackground(rounded(CREAM, 18, BORDER, 1));
+    e.setBackground(rounded(0xFFFFFBF7, 14, BORDER, 1));
     e.setPadding(dp(16), dp(14), dp(16), dp(14));
     return e;
   }
@@ -258,7 +304,7 @@ public class MainActivity extends Activity {
   void header(String title, String subtitle) {
     LinearLayout r = row();
     FrameLayout tile = new FrameLayout(this);
-    tile.setBackground(rounded(ORANGE, 15, 0, 0)); tile.setElevation(dp(3));
+    tile.setBackground(gradDiag(AMBER, ORANGE_DARK, 15)); tile.setElevation(dp(3));
     ImageView mark = icon(R.drawable.ic_printer, Color.WHITE, 27);
     FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(dp(27), dp(27));
     mp.gravity = Gravity.CENTER;
@@ -326,7 +372,7 @@ public class MainActivity extends Activity {
     navWrap.setBackgroundColor(0x00000000);
     navBar = new LinearLayout(this);
     navBar.setOrientation(LinearLayout.HORIZONTAL);
-    navBar.setBackground(rounded(CARD, 32, BORDER, 1)); navBar.setElevation(dp(8));
+    navBar.setBackground(gradDiag(INK_SOFT, INK, 28)); navBar.setElevation(dp(10));
     navBar.setPadding(dp(6), dp(8), dp(6), dp(8));
     navWrap.addView(navBar, new LinearLayout.LayoutParams(-1, -2));
     shell.addView(navWrap, new LinearLayout.LayoutParams(-1, -2));
@@ -395,15 +441,19 @@ public class MainActivity extends Activity {
       item.setGravity(Gravity.CENTER);
       item.setPadding(dp(1), dp(6), dp(1), dp(5));
       item.setBackground(rounded(0x00000000, 999, 0, 0));
-      item.setClickable(true); item.setFocusable(true); item.setForeground(new RippleDrawable(ColorStateList.valueOf(0x22FF5A1F),null,rounded(0xFFFFFFFF,999,0,0)));
+      item.setClickable(true); item.setFocusable(true); item.setForeground(new RippleDrawable(ColorStateList.valueOf(0x33EA580C),null,rounded(0xFFFFFFFF,999,0,0)));
       FrameLayout circle = new FrameLayout(this);
-      circle.setBackground(rounded(sel ? ORANGE : 0x00000000, 999, 0, 0));
-      if (sel) { circle.setElevation(dp(4)); circle.setScaleX(1.08f); circle.setScaleY(1.08f); }
-      ImageView icon = icon(navIcons[navIdx++], sel ? Color.WHITE : MUTED, 21);
+      circle.setBackground(sel ? grad(AMBER, ORANGE_DARK, 999) : rounded(0x00000000, 999, 0, 0));
+      if (sel) { circle.setElevation(dp(4));
+        if (motionOn()) { circle.setScaleX(0.7f); circle.setScaleY(0.7f);
+          circle.animate().scaleX(1.08f).scaleY(1.08f).setDuration(260)
+              .setInterpolator(new android.view.animation.OvershootInterpolator(1.8f)).start(); }
+        else { circle.setScaleX(1.08f); circle.setScaleY(1.08f); } }
+      ImageView icon = icon(navIcons[navIdx++], sel ? Color.WHITE : NAV_MUTED, 21);
       FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(dp(21), dp(21));
       ip.gravity = Gravity.CENTER;
       circle.addView(icon, ip);
-      TextView lab = tv(d[1], 10, sel ? INK : MUTED, sel);
+      TextView lab = tv(d[1], 10, sel ? Color.WHITE : NAV_MUTED, sel);
       lab.setLetterSpacing(-0.02f); lab.setIncludeFontPadding(false);
       lab.setGravity(Gravity.CENTER); lab.setSingleLine(true);
       lab.setEllipsize(TextUtils.TruncateAt.END);
@@ -417,6 +467,12 @@ public class MainActivity extends Activity {
   }
   void showScreen(boolean withNav) {
     h.removeCallbacksAndMessages(null);
+    if (pulseAnim != null) { pulseAnim.cancel(); pulseAnim = null; }
+    if (motionOn() && content != null) {
+      content.setAlpha(0f); content.setTranslationY(dp(10));
+      content.animate().alpha(1f).translationY(0f).setDuration(240)
+          .setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f)).start();
+    }
     content.removeAllViews();
     navWrap.setVisibility(withNav ? View.VISIBLE : View.GONE);
     if (withNav) buildNav();
@@ -499,7 +555,7 @@ public class MainActivity extends Activity {
             wifiStatus.setTextColor(text.contains("Complete") ? GREEN : MUTED);
             if (wifiBar != null) {
               wifiBar.setVisibility(active || pct == 100 ? View.VISIBLE : View.GONE);
-              if (pct >= 0) wifiBar.setProgress(pct);
+              if (pct >= 0) wifiBar.setProgress(pct, motionOn());
             }
             if (wifiQueue != null) wifiQueue.setText(WifiShare.queueStatus());
           }
@@ -512,7 +568,7 @@ public class MainActivity extends Activity {
         custStatus.setTextColor(text.contains("Complete") ? GREEN : MUTED);
         if (custBar != null) {
           custBar.setVisibility(active || pct == 100 ? View.VISIBLE : View.GONE);
-          if (pct >= 0) custBar.setProgress(pct);
+          if (pct >= 0) custBar.setProgress(pct, motionOn());
         }
         refreshCustomerCard();
       }
@@ -668,13 +724,13 @@ public class MainActivity extends Activity {
   LinearLayout statTile(String value, String label) {
     LinearLayout t = new LinearLayout(this);
     t.setOrientation(LinearLayout.VERTICAL);
-    t.setBackground(gradDiag(0xFFFFE9DD, CARD, 18));
+    t.setBackground(rounded(0xFF33241C, 16, 0xFF4A3428, 1));
     t.setPadding(dp(10), dp(11), dp(10), dp(11));
     t.setMinimumHeight(dp(72));
-    TextView v = tv(value, 20, INK, true);
+    TextView v = tv(value, 20, Color.WHITE, true);
     v.setSingleLine(true); v.setEllipsize(TextUtils.TruncateAt.END);
     t.addView(v);
-    TextView l = tv(label, 11, MUTED, false);
+    TextView l = tv(label, 11, 0xFFCBB9AB, false);
     l.setTextSize(10.5f); l.setLetterSpacing(-0.01f);
     l.setSingleLine(true); l.setEllipsize(TextUtils.TruncateAt.END);
     t.addView(l, lp(-1, -2, 1));
@@ -695,6 +751,7 @@ public class MainActivity extends Activity {
     else if (auto) { a = "PC Offline \u00b7 "; b = "Phone Starting"; }
     else { a = "PC Primary \u00b7 "; b = "Phone OFF"; }
     android.text.SpannableString ss = new android.text.SpannableString(a + b);
+    ss.setSpan(new android.text.style.ForegroundColorSpan(0xFFCBB9AB), 0, a.length(), 0);
     ss.setSpan(new android.text.style.ForegroundColorSpan(0xFFFFFFFF),
         a.length(), a.length() + b.length(), 0);
     heroBig.setText(ss);
@@ -707,58 +764,34 @@ public class MainActivity extends Activity {
     for (String[] d : defs) {
       final String key = d[0];
       boolean sel = queueFilter.equals(key);
-      TextView chip = tv(d[1], 13, sel ? Color.WHITE : INK, true);
+      TextView chip = tv(d[1], 13, sel ? Color.WHITE : MUTED, true);
       chip.setGravity(Gravity.CENTER);
-      chip.setPadding(dp(16), dp(7), dp(16), dp(7));
-      chip.setBackground(rounded(sel ? INK : CARD, 999, sel ? 0 : BORDER, sel ? 0 : 1));
+      chip.setMinHeight(dp(40));
+      chip.setPadding(dp(14), dp(7), dp(14), dp(7));
+      chip.setBackground(sel ? grad(AMBER, ORANGE_DARK, 999) : rounded(0x00000000, 999, 0, 0));
       chip.setClickable(true); chip.setFocusable(true);
       chip.setOnClickListener(v -> { queueFilter = key; buildChips(); render(); });
-      LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, -2);
-      if (chipRow.getChildCount() > 0) cp.leftMargin = dp(8);
+      LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1);
+      if (chipRow.getChildCount() > 0) cp.leftMargin = dp(4);
       chipRow.addView(chip, cp);
     }
   }
   void queue() {
     header("Android Agent", "Digital Seva Kendra \u00b7 Madargachi");
-    // Auto Coordination card (preview B toggle row)
-    LinearLayout coord = card();
-    LinearLayout cr = row();
-    cr.addView(iconTile(R.drawable.ic_sync, PEACH, ORANGE, 52, 27));
-    LinearLayout ccol = new LinearLayout(this);
-    ccol.setOrientation(LinearLayout.VERTICAL);
-    LinearLayout.LayoutParams ccp = new LinearLayout.LayoutParams(0, -2, 1);
-    ccp.leftMargin = dp(13);
-    ccol.addView(tv("Auto Coordination", 15, INK, true));
-    ccol.addView(tv("Phone standby while PC is on", 12, MUTED, false), lp(-1, -2, 2));
-    cr.addView(ccol, ccp);
-    Switch qSwitch = new Switch(this);
-    qSwitch.setShowText(false);
-    qSwitch.setChecked(sp().getBoolean("auto_coord", true));
-    qSwitch.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
-    qSwitch.setTrackTintList(new ColorStateList(
-        new int[][]{{android.R.attr.state_checked}, {}},
-        new int[]{ORANGE, 0xFFD8DEE6}));
-    cr.addView(qSwitch);
-    coord.addView(cr);
-    qSwitch.setOnCheckedChangeListener((v, checked) -> {
-      sp().edit().putBoolean("auto_coord", checked).commit();
-      toast(checked ? "Auto coordination ON" : "Auto coordination OFF (manual)");
-      updateHeroBot();
-    });
-    add(content, coord, 12);
-    boolean paused = sp().getBoolean("paused", false);
-    // Hero card: bot state + today stats (preview B)
+    boolean paused0 = sp().getBoolean("paused", false);
+    // Hero: ink gradient, live dot, bot state, today stats, coordination
     LinearLayout hero = card();
-    hero.setBackground(gradDiag(ORANGE, AMBER, 24));
+    hero.setBackground(gradDiag(INK_SOFT, INK, 24));
     LinearLayout hHead = row();
-    hHead.addView(tv("WhatsApp Bot", 13, 0xFFFFE4D6, true),
-        new LinearLayout.LayoutParams(0, -2, 1));
-    agentPill = paused ? pill("PAUSED", 0xFFFEF3C7, 0xFFB45309)
+    hHead.addView(liveDot(paused0 ? AMBER : GREEN));
+    TextView hLab = tv("  WhatsApp Bot", 13, 0xFFFFC9A8, true);
+    hHead.addView(hLab, new LinearLayout.LayoutParams(0, -2, 1));
+    agentPill = paused0 ? pill("PAUSED", 0xFFFEF3C7, 0xFFB45309)
         : pill("AGENT ONLINE", GREEN_BG, GREEN);
     hHead.addView(agentPill);
     hero.addView(hHead);
     heroBig = tv("", 23, Color.WHITE, true);
-    hero.addView(heroBig, lp(-1, -2, 2));
+    hero.addView(heroBig, lp(-1, -2, 6));
     updateHeroBot();
     LinearLayout stats = row();
     LinearLayout s1 = statTile("\u2014", "Orders today");
@@ -776,7 +809,7 @@ public class MainActivity extends Activity {
     LinearLayout hFoot = row();
     waPill = pill("WhatsApp: PC Primary", 0xFFFFEDD5, 0xFFC2410C);
     hFoot.addView(waPill, new LinearLayout.LayoutParams(0, -2, 1));
-    Button pause = smallBtn(paused ? "Resume" : "Pause", PEACH, ORANGE_DARK);
+    Button pause = smallBtn(paused0 ? "Resume" : "Pause", PEACH, ORANGE_DARK);
     LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-2, -2);
     pp.leftMargin = dp(10); hFoot.addView(pause, pp);
     hero.addView(hFoot, lp(-1, -2, 14));
@@ -784,12 +817,38 @@ public class MainActivity extends Activity {
       sp().edit().putBoolean("paused", !sp().getBoolean("paused", false)).apply();
       home();
     });
+    // Auto Coordination row inside hero (default ON, switch logic unchanged)
+    View hDiv = new View(this); hDiv.setBackgroundColor(0xFF4A3428);
+    hero.addView(hDiv, lp(-1, Math.max(1, dp(1)), 16));
+    LinearLayout cr = row();
+    LinearLayout ccol = new LinearLayout(this);
+    ccol.setOrientation(LinearLayout.VERTICAL);
+    ccol.addView(tv("Auto Coordination", 15, Color.WHITE, true));
+    ccol.addView(tv("Phone standby while PC is on", 12, 0xFFCBB9AB, false), lp(-1, -2, 2));
+    cr.addView(ccol, new LinearLayout.LayoutParams(0, -2, 1));
+    Switch qSwitch = new Switch(this);
+    qSwitch.setShowText(false);
+    qSwitch.setChecked(sp().getBoolean("auto_coord", true));
+    qSwitch.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+    qSwitch.setTrackTintList(new ColorStateList(
+        new int[][]{{android.R.attr.state_checked}, {}},
+        new int[]{ORANGE, 0xFF5A463A}));
+    cr.addView(qSwitch);
+    hero.addView(cr, lp(-1, -2, 12));
+    qSwitch.setOnCheckedChangeListener((v, checked) -> {
+      sp().edit().putBoolean("auto_coord", checked).commit();
+      toast(checked ? "Auto coordination ON" : "Auto coordination OFF (manual)");
+      updateHeroBot();
+    });
     add(content, hero, 14);
     updateWaPill();
-    // Filter chips on the gradient (preview B)
+    sectionLabel("LIVE QUEUE");
     chipRow = row();
+    chipRow.setBackground(rounded(CARD, 999, BORDER, 1));
+    chipRow.setPadding(dp(4), dp(4), dp(4), dp(4));
+    chipRow.setElevation(dp(1));
     buildChips();
-    add(content, chipRow, 14);
+    add(content, chipRow, 10);
     queueErr = card(); queueErr.setBackground(rounded(RED_BG, 24, BORDER, 1));
     queueErr.setVisibility(View.GONE);
     add(content, queueErr, 12);
@@ -913,7 +972,15 @@ public class MainActivity extends Activity {
         shown++;
         LinearLayout card = card();
         card.setClickable(true); card.setFocusable(true);
+        pressAnim(card);
         LinearLayout r = row();
+        View accent = new View(this);
+        int accentColor = done ? GREEN : isWaiting(st) ? AMBER
+            : st.equals("error") ? RED : ORANGE;
+        accent.setBackground(rounded(accentColor, 999, 0, 0));
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(4), -1);
+        alp.rightMargin = dp(12);
+        r.addView(accent, alp);
         String svcLabel = serviceLabel(o);
         int tileRes = svcLabel.startsWith("Passport") ? R.drawable.ic_camera
             : svcLabel.startsWith("ID") ? R.drawable.ic_card : R.drawable.ic_doc;
@@ -945,18 +1012,31 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-2, -2);
         rp.leftMargin = dp(10);
         r.addView(right, rp);
+        ImageView chev = icon(R.drawable.ic_arrow, MUTED, 18);
+        LinearLayout.LayoutParams chp = new LinearLayout.LayoutParams(dp(18), dp(18));
+        chp.leftMargin = dp(6); chp.gravity = Gravity.CENTER_VERTICAL;
+        r.addView(chev, chp);
         card.addView(r);
         card.setOnClickListener(v -> detail(o));
-        list.addView(card, lp(-1, -2, shown == 1 ? 0 : 14));
+        list.addView(card, lp(-1, -2, shown == 1 ? 0 : 12));
+        String oid = o.optString("id");
+        if (!seenOrderIds.contains(oid)) {
+          seenOrderIds.add(oid);
+          animateIn(card, Math.min(shown, 6) * 50);
+        }
       } catch (Exception e) {}
     }
     if (heroWaiting != null) heroWaiting.setText(String.valueOf(waiting));
     if (shown == 0) {
       LinearLayout empty = card();
+      LinearLayout eTile = iconTile(R.drawable.ic_check, GREEN_BG, GREEN, 56, 30);
+      LinearLayout.LayoutParams etp = new LinearLayout.LayoutParams(dp(56), dp(56));
+      etp.gravity = Gravity.CENTER_HORIZONTAL;
+      empty.addView(eTile, etp);
       TextView t = tv(queueFilter.equals("all") ? "No active orders"
           : "Nothing here", 17, INK, true);
       t.setGravity(Gravity.CENTER);
-      empty.addView(t);
+      empty.addView(t, lp(-1, -2, 12));
       TextView s2 = tv("New orders will appear here.", 14, MUTED, false);
       s2.setGravity(Gravity.CENTER);
       empty.addView(s2, lp(-1, -2, 4));
@@ -976,7 +1056,7 @@ public class MainActivity extends Activity {
     String id = o.optString("id"), s = o.optString("status");
     header("Order #" + tokenOf(o),
         serviceLabel(o).split(" · ")[0] + " · " + paymentLabel(o));
-    Button back = smallBtn("Queue", CARD, ORANGE_DARK);
+    Button back = smallBtn("Back to Queue", CARD, ORANGE_DARK);
     LinearLayout backRow = row();
     backRow.addView(back);
     add(content, backRow, 14);
@@ -1206,7 +1286,7 @@ public class MainActivity extends Activity {
   void counter() {
     header("Counter", "Today at the shop");
     LinearLayout today = card();
-    today.setBackground(gradDiag(ORANGE, AMBER, 24));
+    today.setBackground(gradDiag(INK_SOFT, INK, 24));
     TextView todayLab = label("TODAY"); todayLab.setTextColor(0xFFFFE4D6); today.addView(todayLab);
     LinearLayout tRow = row();
     final TextView big = tv("— orders", 30, Color.WHITE, true);
@@ -1229,8 +1309,22 @@ public class MainActivity extends Activity {
     priceRows.setOrientation(LinearLayout.VERTICAL);
     priceCard.addView(priceRows, lp(-1, -2, 6));
     add(content, priceCard, 14);
+    sectionLabel("QUICK ACTIONS");
+    LinearLayout qa = row();
+    Button qaQ = outlineBtn("Queue", ORANGE_DARK, BORDER);
+    qa.addView(qaQ, new LinearLayout.LayoutParams(0, -2, 1));
+    Button qaP = outlineBtn("Passport", ORANGE_DARK, BORDER);
+    LinearLayout.LayoutParams qpp = new LinearLayout.LayoutParams(0, -2, 1);
+    qpp.leftMargin = dp(10); qa.addView(qaP, qpp);
+    Button qaW = outlineBtn("Wi-Fi Share", ORANGE_DARK, BORDER);
+    LinearLayout.LayoutParams qwp = new LinearLayout.LayoutParams(0, -2, 1);
+    qwp.leftMargin = dp(10); qa.addView(qaW, qwp);
+    add(content, qa, 10);
+    qaQ.setOnClickListener(v -> { tab = "queue"; home(); });
+    qaP.setOnClickListener(v -> { tab = "passport"; home(); });
+    qaW.setOnClickListener(v -> { tab = "tools"; toolMode = "wifi"; home(); });
     Button web = btn("Open Website Counter", ORANGE);
-    add(content, web, 18);
+    add(content, web, 14);
     web.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW,
         Uri.parse(Api.SITE + "/counter.html"))));
     new Thread(() -> {
@@ -1309,6 +1403,7 @@ public class MainActivity extends Activity {
   }
   void whatsapp() {
     header("WhatsApp Bot", "Same as Windows Agent");
+    sectionLabel("BOT CONTROL");
     boolean on = sp().getBoolean("wa_on", false);
     // Bot ON/OFF card (preview)
     LinearLayout bot = card();
@@ -1339,7 +1434,7 @@ public class MainActivity extends Activity {
     r.addView(waSwitch);
     bot.addView(r);
     add(bot, tv("With Auto Coordination ON, you do not need to touch this switch.", 13, MUTED, false), 8);
-    add(content, bot, 12);
+    add(content, bot, 10);
     waSwitch.setOnCheckedChangeListener((v, checked) -> {
       if (waGuard) return;
       if (checked) { setWaSwitch(false); confirmStartWa(); }
@@ -1401,7 +1496,7 @@ public class MainActivity extends Activity {
     waErrorCard.addView(waLogText, lp(-1, -2, 6));
     waErrorCard.setVisibility(View.GONE);
     add(content, waErrorCard, 14);
-    // Connection card (preview) + QR + restart/logout when ON
+    sectionLabel("CONNECTION & LOGIN");
     LinearLayout conn = card();
     conn.addView(tv("Connection", 17, INK, true));
     waConn = tv("Scan QR once to pair this phone.\nSession stays saved in the app.",
@@ -1457,7 +1552,7 @@ public class MainActivity extends Activity {
     restart.setOnClickListener(v -> NodeBridge.sendControl(this, "restart-wa", null));
     logout.setOnClickListener(v -> NodeBridge.sendControl(this, "logout", null));
     add(content, conn, 10);
-    // Features checklist (preview)
+    sectionLabel("FEATURES & KEEP-ALIVE");
     LinearLayout feat = card();
     TextView featHead = tv("Bot Features", 15, INK, true);
     feat.addView(featHead);
@@ -1731,6 +1826,7 @@ public class MainActivity extends Activity {
   }
   void passport() {
     header("Passport", "Passport photo sheet");
+    sectionLabel("STEP 1 \u00b7 PHOTO");
     LinearLayout c = card();
     c.addView(tv("Make a passport sheet", 19, INK, true));
     add(c, tv("Choose a photo — background is removed on this phone, then the sheet is made here. No PC needed.", 14, MUTED, false), 8);
@@ -1745,6 +1841,7 @@ public class MainActivity extends Activity {
     img.setBackground(rounded(PEACH, 18, BORDER, 1)); img.setMinimumHeight(dp(180));
     if (passportPhoto != null) img.setImageBitmap(passportPhoto);
     c.addView(img, lp(-1, -2, 14));
+    c.addView(label("STEP 2 \u00b7 OPTIONS"), lp(-1, -2, 18));
     final CheckBox bg = new CheckBox(this);
     bg.setText("Remove background (white)"); bg.setChecked(true);
     bg.setTextSize(15); bg.setTextColor(INK);
@@ -1779,6 +1876,7 @@ public class MainActivity extends Activity {
     });
     a4.setOnCheckedChangeListener((b, chk) -> refill.run());
     refill.run();
+    c.addView(label("STEP 3 \u00b7 MAKE & PRINT"), lp(-1, -2, 18));
     Button make = btn("Remove Background & Make Sheet", ORANGE);
     add(c, make, 16);
     final TextView ppStatus = tv("", 14, MUTED, true);
@@ -1786,7 +1884,7 @@ public class MainActivity extends Activity {
     final LinearLayout printSlot = new LinearLayout(this);
     printSlot.setOrientation(LinearLayout.VERTICAL);
     c.addView(printSlot, lp(-1, -2, 0));
-    add(content, c, 18);
+    add(content, c, 10);
     make.setOnClickListener(v -> {
       if (passportPhoto == null) { toast("Choose a photo first"); return; }
       String sk = size.getSelectedItem().toString().split(" ")[0];
@@ -1930,47 +2028,74 @@ public class MainActivity extends Activity {
     if (toolMode.equals("telegram")) { telegram(); return; }
     if (toolMode.equals("p2p")) { p2p(); return; }
     if (toolMode.equals("wifi")) { wifiShare(); return; }
-    header("Tools", "Scanner · ID Card · Telegram · P2P · Wi-Fi Share");
-    String[][] items = {
-      {"Scanner", "Camera scan to PDF — enhance, save and print", "scanner"},
-      {"ID / PVC Card", "Front + back card sheet on A4, ready to print", "idcard"},
-      {"Telegram", "Bot status, setup and Telegram orders", "telegram"},
-      {"P2P Receive", "Receive files directly from customer phone (standby — PC is primary)", "p2p"},
-      {"Wi-Fi Share", "Customer QR receive + send / receive with the shop PC on the same Wi-Fi", "wifi"}};
-    int[] icons = {R.drawable.ic_scan, R.drawable.ic_card, R.drawable.ic_telegram, R.drawable.ic_p2p, R.drawable.ic_wifi};
-    for (int rI = 0; rI * 2 < items.length; rI++) {
-      LinearLayout gridRow = row(); gridRow.setGravity(Gravity.TOP);
-      for (int cI = 0; cI < 2; cI++) {
-        int i = rI * 2 + cI;
-        if (i >= items.length) {   // odd last row: keep card half-width
-          View spacer = new View(this);
-          LinearLayout.LayoutParams sp2 = new LinearLayout.LayoutParams(0, 1, 1);
-          sp2.leftMargin = dp(12);
-          gridRow.addView(spacer, sp2);
-          continue;
+    header("Tools", "Everything for the counter, in one place");
+    // Featured: Wi-Fi Share (most used at counter)
+    LinearLayout feat = card();
+    feat.setBackground(gradDiag(AMBER, ORANGE_DARK, 24));
+    feat.setClickable(true); feat.setFocusable(true); pressAnim(feat);
+    LinearLayout fr = row();
+    LinearLayout fTile = new LinearLayout(this);
+    fTile.setGravity(Gravity.CENTER);
+    fTile.setBackground(rounded(0x33FFFFFF, 16, 0, 0));
+    fTile.addView(icon(R.drawable.ic_wifi, Color.WHITE, 30),
+        new LinearLayout.LayoutParams(dp(30), dp(30)));
+    fr.addView(fTile, new LinearLayout.LayoutParams(dp(56), dp(56)));
+    LinearLayout fcol = new LinearLayout(this);
+    fcol.setOrientation(LinearLayout.VERTICAL);
+    LinearLayout.LayoutParams fcp = new LinearLayout.LayoutParams(0, -2, 1);
+    fcp.leftMargin = dp(14);
+    fcol.addView(tv("Wi-Fi Share", 19, Color.WHITE, true));
+    fcol.addView(tv("Customer QR receive + PC send / receive, same Wi-Fi", 13, 0xFFFFE4D6, false), lp(-1, -2, 3));
+    fr.addView(fcol, fcp);
+    fr.addView(icon(R.drawable.ic_arrow, Color.WHITE, 20));
+    feat.addView(fr);
+    feat.setOnClickListener(v -> { toolMode = "wifi"; home(); });
+    add(content, feat, 16);
+    // Grouped list rows
+    String[][] groups = {
+      {"PRINT & SCAN", "Scanner", "Camera scan to PDF — enhance, save and print", "scanner",
+       "ID / PVC Card", "Front + back card sheet on A4, ready to print", "idcard"},
+      {"CUSTOMER FILES", "P2P Receive", "Direct from customer phone (standby — PC is primary)", "p2p"},
+      {"BOTS", "Telegram", "Bot status, setup and Telegram orders", "telegram"}};
+    int[] icons = {R.drawable.ic_scan, R.drawable.ic_card, R.drawable.ic_p2p, R.drawable.ic_telegram};
+    int iconIdx = 0;
+    for (String[] g : groups) {
+      sectionLabel(g[0]);
+      LinearLayout box = card(); box.setPadding(dp(8), dp(6), dp(8), dp(6));
+      for (int i = 1; i + 2 < g.length + 1 && i < g.length; i += 3) {
+        final String mode = g[i + 2];
+        LinearLayout r = row();
+        r.setPadding(dp(10), dp(12), dp(10), dp(12));
+        r.setClickable(true); r.setFocusable(true); pressAnim(r);
+        r.setBackground(pressable(CARD, 14, 0, 0));
+        r.addView(iconTile(icons[iconIdx++], PEACH, ORANGE, 50, 26));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1);
+        cp.leftMargin = dp(13);
+        col.addView(tv(g[i], 16, INK, true));
+        col.addView(tv(g[i + 1], 12, MUTED, false), lp(-1, -2, 2));
+        r.addView(col, cp);
+        r.addView(icon(R.drawable.ic_arrow, MUTED, 18));
+        r.setOnClickListener(v -> { toolMode = mode; home(); });
+        box.addView(r);
+        if (i + 3 < g.length) {
+          View dv = new View(this); dv.setBackgroundColor(BORDER);
+          LinearLayout.LayoutParams dvp = lp(-1, Math.max(1, dp(1)), 0);
+          dvp.leftMargin = dp(73); dvp.rightMargin = dp(10);
+          box.addView(dv, dvp);
         }
-        final String mode = items[i][2];
-        LinearLayout c = card(); c.setPadding(dp(16), dp(16), dp(16), dp(16));
-        c.addView(iconTile(icons[i], PEACH, ORANGE, 52, 27));
-        add(c, tv(items[i][0], 16, INK, true), 12);
-        add(c, tv(items[i][1], 12, MUTED, false), 4);
-        Button b = smallBtn("Open \u2192", INK, Color.WHITE); add(c, b, 12);
-        b.setOnClickListener(v -> { toolMode = mode; home(); });
-        c.setOnClickListener(v -> { toolMode = mode; home(); });
-        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(0, -2, 1);
-        if (cI == 1) gp.leftMargin = dp(12);
-        gridRow.addView(c, gp);
       }
-      add(content, gridRow, 14);
+      add(content, box, 10);
     }
     TextView strip = tv("Standby \u2014 PC is primary", 13, MUTED, true);
     strip.setGravity(Gravity.CENTER); strip.setPadding(dp(14), dp(10), dp(14), dp(10));
-    strip.setBackground(rounded(0xFFF1F0EC, 999, BORDER, 1));
-    add(content, strip, 14);
+    strip.setBackground(rounded(0xFFF3EADF, 999, BORDER, 1));
+    add(content, strip, 16);
   }
   void toolBack(String title, String sub) {
     header(title, sub);
-    Button back = smallBtn("Tools", CARD, ORANGE_DARK);
+    Button back = smallBtn("Back to Tools", CARD, ORANGE_DARK);
     add(content, back, 14);
     back.setOnClickListener(v -> { toolMode = "menu"; home(); });
   }
@@ -2155,6 +2280,7 @@ public class MainActivity extends Activity {
     WifiShare.start(this);
     WifiShare.discoverNow();
     toolBack("Wi-Fi Share", "Same Wi-Fi \u00b7 auto-connect \u00b7 auto-accept \u00b7 auto-resume");
+    sectionLabel("CUSTOMER");
     // Customer Receive card (v2.28): customer scans the QR on the same
     // Wi-Fi and uploads from their browser; files land in
     // Documents/Android Agent/RajeshShare/Customer.
@@ -2237,8 +2363,9 @@ public class MainActivity extends Activity {
       toast("Link copied");
     });
     custFolder.setOnClickListener(v -> openReceivedFolder("RajeshShare/Customer"));
-    add(content, cust, 14);
+    add(content, cust, 10);
     refreshCustomerCard();
+    sectionLabel("SHOP PC \u00b7 SEND & RECEIVE");
     // Devices card: auto-updates every few seconds, no manual IP ever.
     LinearLayout c = card(); cardTitle(c, R.drawable.ic_wifi, "Devices on this Wi-Fi", PEACH, ORANGE);
     String ip = WifiShare.localIp();
@@ -2433,7 +2560,7 @@ public class MainActivity extends Activity {
             wifiStatus.setTextColor(complete ? GREEN : MUTED);
           }
           if (wifiBar != null && complete) {
-            wifiBar.setVisibility(View.VISIBLE); wifiBar.setProgress(100);
+            wifiBar.setVisibility(View.VISIBLE); wifiBar.setProgress(100, motionOn());
           }
           if (wifiQueue != null) wifiQueue.setText(WifiShare.queueStatus());
           toast(summary);
@@ -2502,8 +2629,9 @@ public class MainActivity extends Activity {
   // ================= Settings =================
   void settings() {
     header("Settings", "Printer, keys and app");
-    add(content, batteryCard(), 18);
-    // WiFi printer card
+    sectionLabel("KEEP RUNNING");
+    add(content, batteryCard(), 10);
+    sectionLabel("PRINTER");
     LinearLayout printer = card();
     cardTitle(printer, R.drawable.ic_printer, "WiFi Printer", PEACH, ORANGE);
     add(printer, tv("Printer IP — shown on the printer screen / network page, "
@@ -2517,7 +2645,7 @@ public class MainActivity extends Activity {
       sp().edit().putString("printer_ip", ip.getText().toString().trim()).apply();
       toast("Saved");
     });
-    Button test = outlineBtn("Test Printer (IPP)", INK, BORDER);
+    Button test = outlineBtn("Test Printer", INK, BORDER);
     add(printer, test, 12);
     test.setOnClickListener(v -> {
       String t = ip.getText().toString().trim();
@@ -2530,7 +2658,7 @@ public class MainActivity extends Activity {
             : "Not reachable: " + pi.error));
       }).start();
     });
-    Button disc = outlineBtn("Find WiFi Printer (Auto)", INK, BORDER);
+    Button disc = outlineBtn("Find Printer", INK, BORDER);
     add(printer, disc, 12);
     disc.setOnClickListener(v -> {
       toast("Searching 6s…");
@@ -2546,7 +2674,7 @@ public class MainActivity extends Activity {
         }
       });
     });
-    add(content, printer, 18);
+    add(content, printer, 10);
     // Auto-print card
     LinearLayout autoCard = card();
     cardTitle(autoCard, R.drawable.ic_printer, "Auto-Print", GREEN_BG, GREEN);
@@ -2561,6 +2689,7 @@ public class MainActivity extends Activity {
         + "otherwise orders print twice. Cash orders never auto-print.",
         13, ORANGE_DARK, false), 8);
     add(content, autoCard, 14);
+    sectionLabel("KEYS & AI");
     // Agent key card (re-enter if website rejected it)
     LinearLayout keyCard = card();
     cardTitle(keyCard, R.drawable.ic_key, "Agent Key", PEACH, ORANGE);
@@ -2607,6 +2736,7 @@ public class MainActivity extends Activity {
       } else toast("Paste the Gemini key first");
     });
     add(content, gemCard, 14);
+    sectionLabel("APP & SUPPORT");
     // Agent Log card: WhatsApp/Node/Baileys status + logs, copy/share for support
     LinearLayout logCard = card();
     logCard.setPadding(dp(18), dp(14), dp(18), dp(14));
