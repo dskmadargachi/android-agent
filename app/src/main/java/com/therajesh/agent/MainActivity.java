@@ -74,6 +74,81 @@ public class MainActivity extends Activity {
       return false;
     });
   }
+  android.animation.ObjectAnimator floatAnim, driftAnim;
+  void animateSlide(View v, int delayMs) { // Queue cards: slide from right
+    if (!motionOn() || v == null) return;
+    v.setAlpha(0f); v.setTranslationX(dp(36));
+    v.animate().alpha(1f).translationX(0f).setStartDelay(delayMs).setDuration(320)
+        .setInterpolator(new android.view.animation.DecelerateInterpolator(1.7f)).start();
+  }
+  void animatePop(View v, int delayMs) { // Tools tiles: scale-in + icon pop feel
+    if (!motionOn() || v == null) return;
+    v.setAlpha(0f); v.setScaleX(0.92f); v.setScaleY(0.92f);
+    v.animate().alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(delayMs).setDuration(300)
+        .setInterpolator(new android.view.animation.OvershootInterpolator(1.5f)).start();
+  }
+  void animateZoom(View v) { // Passport preview: zoom + fade
+    if (!motionOn() || v == null) return;
+    v.setAlpha(0f); v.setScaleX(0.94f); v.setScaleY(0.94f);
+    v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(340)
+        .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();
+  }
+  void springSwitch(View v) { // Settings/WhatsApp toggles: spring bounce
+    if (!motionOn() || v == null) return;
+    v.animate().scaleX(1.18f).scaleY(1.18f).setDuration(110).withEndAction(() ->
+        v.animate().scaleX(1f).scaleY(1f).setDuration(220)
+            .setInterpolator(new android.view.animation.OvershootInterpolator(2.2f)).start()).start();
+  }
+  LinearLayout waveDots(int color) { // Wi-Fi transfer: three pulsing dots
+    LinearLayout r = row(); r.setGravity(Gravity.CENTER);
+    for (int i = 0; i < 3; i++) {
+      View d = new View(this);
+      d.setBackground(rounded(color, 999, 0, 0));
+      LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(dp(8), dp(8));
+      if (i > 0) lp2.leftMargin = dp(7);
+      r.addView(d, lp2);
+      if (motionOn()) {
+        android.animation.ObjectAnimator a =
+            android.animation.ObjectAnimator.ofFloat(d, "alpha", 0.25f, 1f);
+        a.setDuration(520); a.setStartDelay(i * 170L);
+        a.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+        a.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        a.start();
+      }
+    }
+    return r;
+  }
+  void successCheck(String text, Runnable after) { // approve/complete: check draw-in
+    if (!motionOn()) { toast(text); if (after != null) after.run(); return; }
+    FrameLayout overlay = new FrameLayout(this);
+    overlay.setBackgroundColor(0x66000000);
+    LinearLayout box = new LinearLayout(this);
+    box.setOrientation(LinearLayout.VERTICAL); box.setGravity(Gravity.CENTER);
+    box.setBackground(rounded(CARD, 24, BORDER, 1));
+    box.setPadding(dp(28), dp(24), dp(28), dp(24));
+    FrameLayout circle = new FrameLayout(this);
+    circle.setBackground(rounded(GREEN, 999, 0, 0));
+    ImageView tick = icon(R.drawable.ic_check, Color.WHITE, 40);
+    FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(dp(40), dp(40));
+    tp.gravity = Gravity.CENTER; circle.addView(tick, tp);
+    box.addView(circle, new LinearLayout.LayoutParams(dp(76), dp(76)));
+    TextView t = tv(text, 17, INK, true); t.setGravity(Gravity.CENTER);
+    box.addView(t, lp(-1, -2, 14));
+    FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-2, -2);
+    bp.gravity = Gravity.CENTER; overlay.addView(box, bp);
+    ((ViewGroup) getWindow().getDecorView()).addView(overlay,
+        new FrameLayout.LayoutParams(-1, -1));
+    circle.setScaleX(0.4f); circle.setScaleY(0.4f); circle.setRotation(-24f);
+    circle.animate().scaleX(1f).scaleY(1f).rotation(0f).setDuration(380)
+        .setInterpolator(new android.view.animation.OvershootInterpolator(1.9f)).start();
+    box.setAlpha(0f); box.animate().alpha(1f).setDuration(180).start();
+    h.postDelayed(() -> {
+      overlay.animate().alpha(0f).setDuration(200).withEndAction(() -> {
+        ((ViewGroup) getWindow().getDecorView()).removeView(overlay);
+        if (after != null) after.run();
+      }).start();
+    }, 950);
+  }
   View liveDot(int color) { // pulsing live/online dot
     View d = new View(this);
     d.setBackground(rounded(color, 999, 0, 0));
@@ -305,6 +380,15 @@ public class MainActivity extends Activity {
     LinearLayout r = row();
     FrameLayout tile = new FrameLayout(this);
     tile.setBackground(gradDiag(AMBER, ORANGE_DARK, 15)); tile.setElevation(dp(3));
+    if (motionOn()) { // subtle header gradient drift
+      final GradientDrawable gd = (GradientDrawable) tile.getBackground();
+      driftAnim = android.animation.ObjectAnimator.ofFloat(tile, "rotation", -1.2f, 1.2f);
+      driftAnim.setDuration(2600);
+      driftAnim.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+      driftAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+      driftAnim.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+      driftAnim.start();
+    }
     ImageView mark = icon(R.drawable.ic_printer, Color.WHITE, 27);
     FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(dp(27), dp(27));
     mp.gravity = Gravity.CENTER;
@@ -468,6 +552,8 @@ public class MainActivity extends Activity {
   void showScreen(boolean withNav) {
     h.removeCallbacksAndMessages(null);
     if (pulseAnim != null) { pulseAnim.cancel(); pulseAnim = null; }
+    if (floatAnim != null) { floatAnim.cancel(); floatAnim = null; }
+    if (driftAnim != null) { driftAnim.cancel(); driftAnim = null; }
     if (motionOn() && content != null) {
       content.setAlpha(0f); content.setTranslationY(dp(10));
       content.animate().alpha(1f).translationY(0f).setDuration(240)
@@ -836,6 +922,7 @@ public class MainActivity extends Activity {
     cr.addView(qSwitch);
     hero.addView(cr, lp(-1, -2, 12));
     qSwitch.setOnCheckedChangeListener((v, checked) -> {
+      springSwitch(v);
       sp().edit().putBoolean("auto_coord", checked).commit();
       toast(checked ? "Auto coordination ON" : "Auto coordination OFF (manual)");
       updateHeroBot();
@@ -853,6 +940,8 @@ public class MainActivity extends Activity {
     queueErr.setVisibility(View.GONE);
     add(content, queueErr, 12);
     status = tv("Loading\u2026", 13, WHITE85, false);
+    if (motionOn()) status.animate().alpha(0.35f).setDuration(650)
+        .withEndAction(() -> { if (status != null) status.setAlpha(1f); }).start();
     add(content, status, 10);
     list = new LinearLayout(this);
     list.setOrientation(LinearLayout.VERTICAL);
@@ -1021,8 +1110,13 @@ public class MainActivity extends Activity {
         list.addView(card, lp(-1, -2, shown == 1 ? 0 : 12));
         String oid = o.optString("id");
         if (!seenOrderIds.contains(oid)) {
+          boolean firstBatch = seenOrderIds.isEmpty();
           seenOrderIds.add(oid);
-          animateIn(card, Math.min(shown, 6) * 50);
+          animateSlide(card, Math.min(shown, 6) * 55);
+          if (!firstBatch && motionOn()) // brand-new order highlight pulse
+            card.animate().scaleX(1.02f).scaleY(1.02f).setStartDelay(340)
+                .setDuration(180).withEndAction(() -> card.animate()
+                    .scaleX(1f).scaleY(1f).setDuration(220).start()).start();
         }
       } catch (Exception e) {}
     }
@@ -1033,6 +1127,14 @@ public class MainActivity extends Activity {
       LinearLayout.LayoutParams etp = new LinearLayout.LayoutParams(dp(56), dp(56));
       etp.gravity = Gravity.CENTER_HORIZONTAL;
       empty.addView(eTile, etp);
+      if (motionOn()) {
+        floatAnim = android.animation.ObjectAnimator.ofFloat(eTile, "translationY", 0f, -dp(7));
+        floatAnim.setDuration(1500);
+        floatAnim.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+        floatAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        floatAnim.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+        floatAnim.start();
+      }
       TextView t = tv(queueFilter.equals("all") ? "No active orders"
           : "Nothing here", 17, INK, true);
       t.setGravity(Gravity.CENTER);
@@ -1175,7 +1277,12 @@ public class MainActivity extends Activity {
     new Thread(() -> {
       try {
         Api.post(this, path);
-        h.post(() -> { toast("Done"); tab = "queue"; home(); });
+        boolean positive = path.contains("approve") || path.contains("done");
+        h.post(() -> {
+          if (positive) successCheck(path.contains("cash") ? "Cash Received" : "Done",
+              () -> { tab = "queue"; home(); });
+          else { toast("Done"); tab = "queue"; home(); }
+        });
       } catch (Exception e) { h.post(() -> toast(e.getMessage())); }
     }).start();
   }
@@ -1437,6 +1544,7 @@ public class MainActivity extends Activity {
     add(content, bot, 10);
     waSwitch.setOnCheckedChangeListener((v, checked) -> {
       if (waGuard) return;
+      springSwitch(v);
       if (checked) { setWaSwitch(false); confirmStartWa(); }
       else stopWa();
     });
@@ -1473,6 +1581,7 @@ public class MainActivity extends Activity {
     add(content, coord, 10);
     coordSwitch.setOnCheckedChangeListener((v, checked) -> {
       if (coordGuard) return;
+      springSwitch(v);
       sp().edit().putBoolean("auto_coord", checked).commit();
       toast(checked ? "Auto coordination ON" : "Auto coordination OFF (manual)");
       updateWa();
@@ -1839,7 +1948,7 @@ public class MainActivity extends Activity {
     final ImageView img = new ImageView(this);
     img.setAdjustViewBounds(true); img.setScaleType(ImageView.ScaleType.FIT_CENTER);
     img.setBackground(rounded(PEACH, 18, BORDER, 1)); img.setMinimumHeight(dp(180));
-    if (passportPhoto != null) img.setImageBitmap(passportPhoto);
+    if (passportPhoto != null) { img.setImageBitmap(passportPhoto); animateZoom(img); }
     c.addView(img, lp(-1, -2, 14));
     c.addView(label("STEP 2 \u00b7 OPTIONS"), lp(-1, -2, 18));
     final CheckBox bg = new CheckBox(this);
@@ -1910,7 +2019,7 @@ public class MainActivity extends Activity {
           h.post(() -> {
             make.setEnabled(true);
             ppStatus.setText(fnote + "Sheet ready: " + n + " PIC · " + sk + (a4.isChecked() ? " · A4" : " · 4×6"));
-            img.setImageBitmap(preview);
+            img.setImageBitmap(preview); animateZoom(img);
             printSlot.removeAllViews();
             Button pr = btn("Print Sheet (WiFi Printer)", GREEN);
             printSlot.addView(pr, lp(-1, -2, 14));
@@ -2051,6 +2160,7 @@ public class MainActivity extends Activity {
     feat.addView(fr);
     feat.setOnClickListener(v -> { toolMode = "wifi"; home(); });
     add(content, feat, 16);
+    animatePop(feat, 60);
     // Grouped list rows
     String[][] groups = {
       {"PRINT & SCAN", "Scanner", "Camera scan to PDF — enhance, save and print", "scanner",
@@ -2087,6 +2197,7 @@ public class MainActivity extends Activity {
         }
       }
       add(content, box, 10);
+      animatePop(box, 120 + iconIdx * 40);
     }
     TextView strip = tv("Standby \u2014 PC is primary", 13, MUTED, true);
     strip.setGravity(Gravity.CENTER); strip.setPadding(dp(14), dp(10), dp(14), dp(10));
@@ -2308,6 +2419,7 @@ public class MainActivity extends Activity {
     custStatus = tv(CustomerReceive.lastStatus, 15,
         CustomerReceive.lastStatus.contains("Complete") ? GREEN : MUTED, true);
     add(cust, custStatus, 8);
+    add(cust, waveDots(GREEN), 8);
     custApproveBox = new LinearLayout(this);
     custApproveBox.setOrientation(LinearLayout.VERTICAL);
     custApproveBox.setBackground(rounded(PEACH, 18, BORDER, 1));
@@ -2402,6 +2514,7 @@ public class MainActivity extends Activity {
         WifiShare.lastStatus != null && WifiShare.lastStatus.contains("Complete") ? GREEN : MUTED, true);
     add(s, wifiStatus, 8);
     wifiQueue = tv(WifiShare.queueStatus(), 13, MUTED, false); add(s, wifiQueue, 6);
+    add(s, waveDots(ORANGE), 8);
     wifiSendBtn.setOnClickListener(v -> startWifiSend());
     add(content, s, 14);
     // Receive info card
