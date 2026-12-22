@@ -1,0 +1,1 @@
+Android Agent v2.34: unified shop icon A as app/adaptive/legacy/header icon, same as website and Windows Agent. No function change. Install over previous, never uninstall.

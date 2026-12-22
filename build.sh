@@ -17,6 +17,10 @@ else
   BT="${ANDROID_HOME:?ANDROID_HOME not set}/build-tools/34.0.0"
   ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
 fi
+# Unified shop icon A: PNGs ship as .b64 text, decode before aapt2
+for f in app/src/main/res/mipmap-*/ic_launcher.png.b64 app/src/main/res/drawable-*/ic_launcher.png.b64 app/src/main/res/drawable-*/ic_launcher_foreground.png.b64; do
+  [ -f "$f" ] && base64 -d "$f" > "${f%.b64}"
+done
 OUT=build
 rm -rf "$OUT" && mkdir -p "$OUT/res" "$OUT/classes" "$OUT/gen"
 "$BT/aapt2" compile --dir app/src/main/res -o "$OUT/res.zip"

@@ -389,8 +389,10 @@ public class MainActivity extends Activity {
       driftAnim.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
       driftAnim.start();
     }
-    ImageView mark = icon(R.drawable.ic_printer, Color.WHITE, 27);
-    FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(dp(27), dp(27));
+    ImageView mark = new ImageView(this);
+    mark.setImageResource(R.mipmap.ic_launcher);
+    mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
+    FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(dp(46), dp(46));
     mp.gravity = Gravity.CENTER;
     tile.addView(mark, mp);
     r.addView(tile, new LinearLayout.LayoutParams(dp(46), dp(46)));
