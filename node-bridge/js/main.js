@@ -544,7 +544,7 @@ async function onMessage(msg) {
       return;
     }
     const mime = (m.mimetype || '').split(';')[0];
-    const fname = m.filename || `whatsapp-${Date.now()}.${{ 'image/jpeg': 'jpg', 'image/png': 'png', 'application/pdf': 'pdf' }[mime] || 'bin'}`;
+    const fname = m.filename || `whatsapp-${Date.now()}.${{ 'image/jpeg': 'jpg', 'image/png': 'png', 'application/pdf': 'pdf', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif', 'image/avif': 'avif', 'image/bmp': 'bmp', 'image/gif': 'gif', 'image/tiff': 'tiff' }[mime] || sniff(buf) || 'bin'}`;
     try { const inc = path.join(DIR, 'incoming'); fs.mkdirSync(inc, { recursive: true });
       const safe = String(fname).replace(/[^A-Za-z0-9._-]/g, '_');
       const tmpF = path.join(inc, Date.now() + '_' + safe + '.part');

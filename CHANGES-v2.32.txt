@@ -1,0 +1,9 @@
+Android Agent v2.32 - WhatsApp photo blank-print fix
+- Customer photos are decoded on the phone (EXIF upright, transparency on
+  white, size capped) and re-encoded as a plain baseline JPEG before IPP
+  printing. Raw PNG/WebP/HEIC bytes are no longer sent labelled image/jpeg,
+  which made printers emit a blank page while accepting the job.
+- PDF detection by magic bytes, not file name.
+- Auto-print failure now logs + notifies instead of silent swallow;
+  order is not marked done on failure. Cash orders still never auto-print.
+- WhatsApp intake names WebP/HEIC/AVIF/BMP/GIF/TIFF correctly (was .bin).

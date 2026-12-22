@@ -74,12 +74,12 @@ public class PollService extends Service{
               op.color=po!=null&&po.optBoolean("color");
               op.media=po!=null&&"4x6".equals(po.optString("paper"))?IppPrint.MEDIA_4X6:IppPrint.MEDIA_A4;
               op.jobName="#"+MainActivity.tokenOf(ord);
-              IppPrint.Result r=file.optString("name").toLowerCase().endsWith(".pdf")?IppPrint.printPdf(ip,data,op):IppPrint.printJpeg(ip,data,op);
+              IppPrint.Result r=ImagePrint.isPdf(data)?IppPrint.printPdf(ip,data,op):IppPrint.printJpeg(ip,ImagePrint.normalizeJpeg(data),op); // v2.32: never raw non-JPEG bytes labelled jpeg (blank page)
               if(!r.ok)throw new Exception(r.error);}
             Api.post(this,"admin/done/"+oid);
             NotificationManager nm=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);
             nm.notify(4,note("Auto-printed #"+MainActivity.tokenOf(ord)));
-          }catch(Exception e){done.remove(oid);sp.edit().putStringSet("ipp_done",done).apply();}
+          }catch(Exception e){done.remove(oid);sp.edit().putStringSet("ipp_done",done).apply();try{NodeBridge.appendBridgeLog(this,"auto-print failed #"+MainActivity.tokenOf(ord)+": "+e.getMessage());}catch(Exception x){}NotificationManager nm=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);nm.notify(4,note("Auto-print FAILED #"+MainActivity.tokenOf(ord)+" - open the app"));}
         }}
 
       // Passport preview (WhatsApp): bg removal white + face frame, sheet, send, mark sent.

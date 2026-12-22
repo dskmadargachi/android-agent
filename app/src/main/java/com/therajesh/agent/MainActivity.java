@@ -1301,14 +1301,14 @@ public class MainActivity extends Activity {
           JSONObject file = f.getJSONObject(i);
           byte[] data = sigStamp(Api.req(this, "GET", "admin/file/" + file.optInt("id")), file.optString("name"));
           String name = file.optString("name");
-          boolean pdf = name.toLowerCase().endsWith(".pdf");
+          boolean pdf = ImagePrint.isPdf(data);
           IppPrint.Options op = new IppPrint.Options();
           op.copies = po != null ? Math.max(1, po.optInt("copies", 1)) : 1;
           op.color = po != null && po.optBoolean("color");
           op.media = po != null && "4x6".equals(po.optString("paper"))
               ? IppPrint.MEDIA_4X6 : IppPrint.MEDIA_A4;
           op.jobName = "#" + tokenOf(o) + " " + name;
-          IppPrint.Result r = pdf ? IppPrint.printPdf(ip, data, op) : IppPrint.printJpeg(ip, data, op);
+          IppPrint.Result r = pdf ? IppPrint.printPdf(ip, data, op) : IppPrint.printJpeg(ip, ImagePrint.normalizeJpeg(data), op);
           if (!r.ok) throw new Exception(r.error != null ? r.error : r.statusText);
         }
         if (markDone) Api.post(this, "admin/done/" + o.optString("id"));
@@ -1327,7 +1327,7 @@ public class MainActivity extends Activity {
           JSONObject file = f.getJSONObject(i);
           byte[] data = sigStamp(Api.req(this, "GET", "admin/file/" + file.optInt("id")), file.optString("name"));
           String name = file.optString("name");
-          boolean pdf = name.toLowerCase().endsWith(".pdf");
+          boolean pdf = ImagePrint.isPdf(data);
           File t = new File(getCacheDir(), "print_" + file.optInt("id") + (pdf ? ".pdf" : ".img"));
           FileOutputStream out = new FileOutputStream(t); out.write(data); out.close();
           h.post(() -> printFile(t, name, pdf));
@@ -2269,7 +2269,7 @@ public class MainActivity extends Activity {
         byte[] d = readAll(new FileInputStream(f));
         IppPrint.Options op = new IppPrint.Options(); op.color = true;
         op.media = IppPrint.MEDIA_A4; op.jobName = f.getName();
-        IppPrint.Result r = pdf ? IppPrint.printPdf(ip, d, op) : IppPrint.printJpeg(ip, d, op);
+        IppPrint.Result r = pdf ? IppPrint.printPdf(ip, d, op) : IppPrint.printJpeg(ip, ImagePrint.normalizeJpeg(d), op);
         h.post(() -> toast(r.ok ? "Printed" : "Print failed: " + r.error));
       } catch (Exception e) { h.post(() -> toast("Print failed: " + e.getMessage())); }
     }).start();
