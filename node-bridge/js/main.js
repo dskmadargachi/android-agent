@@ -128,7 +128,7 @@ log('🧰 tmp dir: ' + TMP_DIR);
 // ---------------------------------------------------------------- status file (Java UI reads this)
 let waState = 'starting', waNumber = '', waClient = null, waError = '', lastQr = '', lastControl = null;
 let pairingCode = '', pairingPhone = '', pairingError = '', pendingPairingPhone = '';   // mobile-number pairing-code login
-let waStage = 'boot', waErrorAt = 0, wasmInfo = null;
+let waStage = 'boot', waErrorAt = 0, wasmInfo = null, linkWaitUntil = 0;
 function writeStatusFile() {
   // error/logTail/diag are for the phone UI: "Status: error" alone gave the
   // owner (and us) nothing to act on. logTail is capped so status.json
@@ -136,7 +136,7 @@ function writeStatusFile() {
   const s = {
     state: waState, qr: waState === 'qr' ? lastQr : '', qrPng: waState === 'qr' ? QR_PNG_PATH : '',
     number: waNumber, error: waError, stage: waStage, errorAt: waErrorAt || undefined,
-    pairingCode, pairingPhone, pairingError, keyError,
+    pairingCode, pairingPhone, pairingError, keyError, linkWaitUntil: linkWaitUntil || undefined,
     logTail: logRing.slice(-25).join('\n').slice(-4096),
     diag: {
       node: process.version, platform: process.platform, arch: process.arch,
@@ -742,6 +742,7 @@ async function pollControl() {
         lastControl = { id: c.id, action: c.action, ok: true, pending: true, fresh: true, at: Date.now() };
         writeStatusFile(); return;
       }
+      if (waState === 'link' && waRestartFn) { pendingPairingPhone = String(c.phone || ''); log('🔢 pairing requested during link wait - starting now'); await waRestartFn(); lastControl = { id: c.id, action: c.action, ok: true, pending: true, at: Date.now() }; writeStatusFile(); return; }
       const r = await waClient.requestPairingCode(c.phone);
       if (r && r.pending) log('🔢 pairing code will be requested as soon as the socket is ready');
     }
@@ -786,7 +787,7 @@ function startWhatsApp() {
   catch (e) { log('⚠️  WhatsApp module could not be loaded (' + errDetail(e) + ')'); waError = errDetail(e); waErrorAt = Date.now(); postStatus('error'); return; }
   try { if (installNode18Polyfills) installNode18Polyfills(log); if (wasmPreflight) wasmInfo = wasmPreflight(log); } catch (e) { log('⚠️  preflight failed:', errDetail(e)); }
   let booting = false;
-  let bootTimer = null, reconnectDelay = 5000;
+  let bootTimer = null, reconnectDelay = 5000, qrCycles = 0;
   const scheduleBoot = (ms, why) => {
     if (bootTimer) return;   // one pending reconnect only - no double sockets
     log('🔁 reconnect in ' + Math.round(ms / 1000) + 's' + (why ? ' (' + why + ')' : ''));
@@ -801,11 +802,29 @@ function startWhatsApp() {
     client.on('pairing-error', (m) => { if (client !== waClient) return; pairingError = String(m || 'pairing code failed'); writeStatusFile(); });
     client.on('authenticated', () => { waStage = 'authenticated'; pairingCode = ''; pairingError = ''; log('🔐 WhatsApp authenticated'); postStatus('authenticated', ''); });
     client.on('auth_failure', (m) => { if (client !== waClient) return; booting = false; waStage = 'auth-failure'; waError = String(m || 'auth failure'); waErrorAt = Date.now(); log('❌ WhatsApp auth failed:', m); postStatus('error'); scheduleBoot(30000, 'auth failure'); });
-    client.on('ready', () => { if (client !== waClient) return; booting = false; reconnectDelay = 5000; waStage = 'ready'; waNumber = (client.info && client.info.wid && client.info.wid.user) || ''; pairingCode = ''; pairingError = ''; log('✅ WhatsApp connected  +' + waNumber); postStatus('ready', ''); pumpOutbox(); });
-    client.on('disconnected', (why) => { if (client !== waClient) return; booting = false; waStage = 'disconnected'; pairingCode = ''; waError = String(why || 'disconnected'); waErrorAt = Date.now(); log('⚠️  WhatsApp disconnected:', why); postStatus('disconnected', ''); try { client.destroy(); } catch {}
+    client.on('ready', () => { if (client !== waClient) return; booting = false; reconnectDelay = 5000; qrCycles = 0; linkWaitUntil = 0; waStage = 'ready'; waNumber = (client.info && client.info.wid && client.info.wid.user) || ''; pairingCode = ''; pairingError = ''; log('✅ WhatsApp connected  +' + waNumber); postStatus('ready', ''); pumpOutbox(); });
+    client.on('disconnected', (why, meta) => { if (client !== waClient) return; booting = false; pairingCode = ''; try { client.destroy(); } catch {}
       const loggedOut = /LOGOUT|code 401/.test(String(why || ''));
-      scheduleBoot(loggedOut ? 5000 : reconnectDelay, loggedOut ? 'fresh login' : 'connection lost');
-      reconnectDelay = Math.min(60000, reconnectDelay * 2); });
+      const registered = !!(meta && meta.registered);
+      if (!registered && !pendingPairingPhone) {
+        // Unregistered QR loop: nobody scanned. Hammering a fresh QR every
+        // ~3 min risks a WhatsApp restriction and helps nobody. Wait longer
+        // each cycle; owner action (pairing code / Restart) wakes instantly.
+        qrCycles++;
+        const waitMin = [2, 5, 10, 15][Math.min(qrCycles - 1, 3)];
+        linkWaitUntil = Date.now() + waitMin * 60000;
+        waStage = 'link-wait';
+        waError = 'Link WhatsApp: scan the QR or use a pairing code. Waiting ' + waitMin + ' min before the next QR to avoid a restriction - tap Restart WhatsApp or request a pairing code to try now.';
+        waErrorAt = Date.now();
+        log('📱 not linked yet (QR cycle ' + qrCycles + ') - next QR in ' + waitMin + ' min; pairing code / Restart wakes now');
+        postStatus('link', '');
+        scheduleBoot(waitMin * 60000, 'link wait');
+        return;
+      }
+      waStage = 'disconnected'; linkWaitUntil = 0; waError = String(why || 'disconnected'); waErrorAt = Date.now(); log('⚠️  WhatsApp disconnected:', why); postStatus('disconnected', '');
+      const is428 = meta && meta.code === 428;
+      scheduleBoot(loggedOut ? 5000 : (is428 ? Math.max(30000, reconnectDelay) : reconnectDelay), loggedOut ? 'fresh login' : 'connection lost');
+      reconnectDelay = Math.min(is428 ? 300000 : 60000, Math.max(reconnectDelay * 2, is428 ? 60000 : 0)); });
     client.on('message', (msg) => {
       prefetchMedia(msg);   // burst: all files download in parallel, none waits for the chain
       const key = msg.from || 'unknown';
@@ -828,7 +847,7 @@ function startWhatsApp() {
   };
   waRestartFn = async () => {   // fresh Baileys session, same login folder (no new QR unless logged out)
     if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; }
-    reconnectDelay = 5000; booting = false;
+    reconnectDelay = 5000; qrCycles = 0; linkWaitUntil = 0; booting = false;
     try { await Promise.race([waClient.destroy(), sleep(3000)]); } catch {}
     postStatus('starting', '');
     scheduleBoot(1000, 'restart');

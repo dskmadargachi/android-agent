@@ -965,7 +965,8 @@ public class MainActivity extends Activity {
     JSONObject s = readWaStatus();
     String state = s != null ? s.optString("state", "") : "";
     if (state.equals("ready")) setPill(waPill, "WhatsApp: Phone Online", GREEN_BG, GREEN);
-    else if (state.equals("qr")) setPill(waPill, "WhatsApp: Scan QR", 0xFFFFEDD5, 0xFFC2410C);
+    else if (state.equals("qr")) setPill(waPill, "WhatsApp: Link WhatsApp - Scan QR", 0xFFFFEDD5, 0xFFC2410C);
+    else if (state.equals("link")) setPill(waPill, "WhatsApp: Link WhatsApp", 0xFFFFEDD5, 0xFFC2410C);
     else if (state.equals("error")) setPill(waPill, "WhatsApp: Error", RED_BG, RED);
     else setPill(waPill, "WhatsApp: Phone Starting", 0xFFFFEDD5, 0xFFC2410C);
   }
@@ -1839,9 +1840,17 @@ public class MainActivity extends Activity {
       waSub.setTextColor(GREEN);
       waConn.setText("WhatsApp is connected on this phone.\n"
           + "Keep the PC bot OFF while this is ON.");
+    } else if (state.equals("link")) {
+      tileBg = PEACH; tileFg = ORANGE;
+      long waitUntil = s != null ? s.optLong("linkWaitUntil", 0) : 0;
+      long waitMin = waitUntil > System.currentTimeMillis() ? Math.max(1, (waitUntil - System.currentTimeMillis() + 59999) / 60000) : 0;
+      waSub.setText("Link WhatsApp");
+      waSub.setTextColor(ORANGE_DARK);
+      waConn.setText("WhatsApp is not linked on this phone yet. Scan the QR when it appears, or login with the mobile number below."
+          + (waitMin > 0 ? "\nNext QR in about " + waitMin + " min (waiting avoids a WhatsApp restriction). Tap Restart WhatsApp or request a pairing code to try now." : ""));
     } else if (state.equals("qr")) {
       tileBg = PEACH; tileFg = ORANGE;
-      waSub.setText(pairCode.isEmpty() ? "Waiting for QR scan" : "Enter the pairing code");
+      waSub.setText(pairCode.isEmpty() ? "Link WhatsApp - waiting for QR scan" : "Enter the pairing code");
       waSub.setTextColor(ORANGE_DARK);
       waConn.setText(pairCode.isEmpty()
           ? "Login with mobile number below, or scan the QR."

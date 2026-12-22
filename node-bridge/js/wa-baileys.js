@@ -9,6 +9,7 @@
  *  Chat ids keep the old shape: "<digits>@c.us" for phone chats ("@lid" stays "@lid"), so ids already queued in the website's outbox still work.
  */
 const fs = require('fs');
+try { require('dns').setDefaultResultOrder('ipv4first'); } catch {} // IPv6 ETIMEDOUT on shop network: prefer IPv4
 const path = require('path');
 const { EventEmitter } = require('events');
 
@@ -250,7 +251,7 @@ class BaileysClient extends EventEmitter {
     this.authDir = opt.authDir;
     this.log = opt.log || (() => {});
     this.sock = null; this.info = null; this._dead = false; this._seen = new Set(); this._starting = null; this._pendingKeys = new Map(); this._presenceTimer = null;
-    this._registered = false; this._qrSeen = false; this._pairingPhone = ''; this._pairingBusy = false; this.pairingCode = ''; this._stalePairing = false;
+    this._registered = false; this._qrSeen = false; this._consec428 = 0; this._forceFreshVersion = false; this._pairingPhone = ''; this._pairingBusy = false; this.pairingCode = ''; this._stalePairing = false;
   }
 
   async initialize() { if (!this._starting) this._starting = this._start().finally(() => { this._starting = null; }); await this._starting; }
@@ -271,6 +272,10 @@ class BaileysClient extends EventEmitter {
     // forever in "starting" and no QR would ever appear. Cap it and fall
     // back to the library's built-in version.
     let version;
+    const versionCachePath = require('path').join(require('path').dirname(this.authDir), 'wa-version-cache.json');
+    let cachedVersion = null, cachedAt = 0;
+    try { const c = JSON.parse(fs.readFileSync(versionCachePath, 'utf8')); if (Array.isArray(c.version)) { cachedVersion = c.version; cachedAt = c.at || 0; } } catch {}
+    const forceFresh = this._forceFreshVersion && (Date.now() - cachedAt > 6 * 3600 * 1000);
     // fetchLatestBaileysVersion can lag the real WA Web revision, and a stale
     // revision makes WhatsApp reject new-device linking ("Couldn't link
     // device") even with the correct pairing code. Prefer the live WA Web
@@ -282,18 +287,19 @@ class BaileysClient extends EventEmitter {
           fn(),
           new Promise((_, rej) => setTimeout(() => rej(new Error('version fetch timed out after 8s')), 8000)),
         ]);
-        if (r && r.version && r.isLatest) { version = r.version; this.log('🌐 WA version ' + version.join('.') + ' (' + label + ', latest)'); break; }
-        if (r && r.version && !version) version = r.version;
+        if (r && r.version && r.isLatest) { version = r.version; this._forceFreshVersion = false; try { fs.writeFileSync(versionCachePath, JSON.stringify({ version, at: Date.now() })); } catch {} this.log('🌐 WA version ' + version.join('.') + ' (' + label + ', latest)'); break; }
+        if (r && r.version && !version && label === 'Baileys' && !cachedVersion) version = r.version;
         this.log('⚠️  ' + label + ' version not latest' + (r && r.error ? ' (' + (r.error.message || r.error) + ')' : ''));
       } catch (e) { this.log('⚠️  ' + label + ' version fetch failed (' + e.message + ')'); }
     }
+    if (!version && cachedVersion && !forceFresh) { version = cachedVersion; this.log('🌐 WA version ' + version.join('.') + ' (cached live version, fetch failed - not dropping to old built-in)'); }
     if (!version) this.log('⚠️  using built-in WA version');
     this.log('🔌 creating WhatsApp socket (wss://web.whatsapp.com)…');
     let sock;
     try { sock = B.make({
       auth: state, ...(version ? { version } : {}), logger: silent, browser: (B.Browsers && B.Browsers.ubuntu) ? B.Browsers.ubuntu('Chrome') : ['Ubuntu', 'Chrome', '22.04.4'],   // standard tuple: custom OS name can make WhatsApp reject pairing-code linking
       printQRInTerminal: false, markOnlineOnConnect: true, syncFullHistory: false, generateHighQualityLinkPreview: false,
-      connectTimeoutMs: 60000, keepAliveIntervalMs: 20000, retryRequestDelayMs: 2000, maxMsgRetryCount: 5,
+      connectTimeoutMs: 30000, keepAliveIntervalMs: 20000, retryRequestDelayMs: 2000, maxMsgRetryCount: 5,
     }); }
     catch (e) { const err = new Error('makeWASocket failed: ' + ((e && e.message) || e)); err.cause = e; err.stage = 'make-socket'; throw err; }
     this.sock = sock; this._qrSeen = false;
@@ -310,7 +316,7 @@ class BaileysClient extends EventEmitter {
         if (this._presenceTimer) clearInterval(this._presenceTimer);
         this._presenceTimer = setInterval(() => this.sendPresenceAvailable(), 45000);
         if (this._presenceTimer.unref) this._presenceTimer.unref();
-        this._registered = true; this._pairingPhone = ''; this.pairingCode = '';
+        this._registered = true; this._consec428 = 0; this._pairingPhone = ''; this.pairingCode = '';
         this.emit('authenticated'); this.emit('ready');
       }
       if (connection === 'close') {
@@ -323,9 +329,10 @@ class BaileysClient extends EventEmitter {
         const detail = 'code ' + code + (derr && derr.message ? ': ' + derr.message : '')
           + (derr && derr.cause && derr.cause.message ? ' (cause: ' + derr.cause.message + ')' : '');
         this.log('🔌 connection closed - ' + detail);
-        if (code === B.DisconnectReason.loggedOut) { this._wipeAuth(); this.emit('disconnected', 'LOGOUT (' + detail + ')'); return; }   // phone removed the device -> a fresh QR next time
-        if (code === B.DisconnectReason.restartRequired) { this.initialize().catch((e) => this.emit('disconnected', e.message)); return; }   // normal right after scanning the QR
-        this.emit('disconnected', detail);
+        if (code === 428) { this._consec428++; if (this._consec428 >= 2) this._forceFreshVersion = true; } else if (code !== 408) this._consec428 = 0;
+        if (code === B.DisconnectReason.loggedOut) { this._registered = false; this._wipeAuth(); this.emit('disconnected', 'LOGOUT (' + detail + ')', { code, registered: false, qrSeen: this._qrSeen }); return; }
+        if (code === B.DisconnectReason.restartRequired) { this.initialize().catch((e) => this.emit('disconnected', e.message, { code, registered: this._registered })); return; }
+        this.emit('disconnected', detail, { code, registered: this._registered, qrSeen: this._qrSeen });
       }
     });
     sock.ev.on('messages.upsert', ({ messages, type }) => {

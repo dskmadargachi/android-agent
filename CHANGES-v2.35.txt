@@ -1,0 +1,1 @@
+Android Agent v2.35: unregistered QR loop backoff (2/5/10/15 min) with clear Link WhatsApp status, pairing-code/Restart wakes instantly, WA version live-cache (no drop to old built-in on fetch timeout, fresh after repeated 428), IPv4-first DNS for IPv6 ETIMEDOUT, 428 reconnect backoff. Install over previous, never uninstall. Rajesh must scan QR or enter pairing code once to link.
