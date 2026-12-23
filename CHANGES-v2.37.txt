@@ -1,0 +1,1 @@
+Android Agent v2.37: Gemini prompt knows Permanent Resident/Income Certificate help (wbpms.in/citizen), reply 5 starts intake, never ask OTP/password/Aadhaar. Print 1/2/3 and scholarship 4 unchanged. Bridge 21. Install over previous.
