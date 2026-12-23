@@ -1,0 +1,1 @@
+Android Agent v2.38: WhatsApp msg_id sent to website + exact duplicate intake guard, so one photo forwarded by both PC and phone agents counts once (print/passport/cert 5/SVMCM 4). Bridge 22. Install over previous, never uninstall.
