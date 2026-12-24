@@ -507,7 +507,7 @@ async function aiVoiceHelp(chatKey, buf, mime, seconds) {
 
 // ---------------------------------------------------------------- incoming WhatsApp messages
 // Same flow as PC onMessage(), including password-PDF ask/unlock.
-const seenWaHash = new Map();   // V2.38 exact duplicate intake guard (10 min)
+// V2.39 NO cross-message dedupe: resending the same photo for a second print must be accepted.
 async function onMessage(msg) {
   if (msg.fromMe || msg.isStatus || /@(g\.us|broadcast|newsletter)$/.test(msg.from)) return;
   // v2.22 ticks: mark seen + presence available right away, async so reply speed is untouched
@@ -585,9 +585,6 @@ async function onMessage(msg) {
       log(`⚠️  ${number} sent a file over 25 MB on WhatsApp – told to use the website`);
       return;
     }
-    { const _h = msg.from + ':' + require('crypto').createHash('sha256').update(buf).digest('hex');
-      if (Date.now() - (seenWaHash.get(_h) || 0) < 600000) { log('♻️ duplicate file ignored (exact) ' + number); return; }
-      seenWaHash.set(_h, Date.now()); }
     const mime = (m.mimetype || '').split(';')[0];
     const fname = m.filename || `whatsapp-${Date.now()}.${{ 'image/jpeg': 'jpg', 'image/png': 'png', 'application/pdf': 'pdf', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif', 'image/avif': 'avif', 'image/bmp': 'bmp', 'image/gif': 'gif', 'image/tiff': 'tiff' }[mime] || sniff(buf) || 'bin'}`;
     try { const inc = path.join(DIR, 'incoming'); fs.mkdirSync(inc, { recursive: true });
