@@ -408,7 +408,7 @@ class BaileysClient extends EventEmitter {
   _wrap(B, sock, m) {
     if (!m || !m.key || !m.message) return null;
     const id = m.key.id;
-    if (id) { if (this._seen.has(id)) return null; this._seen.add(id); if (this._seen.size > 300) this._seen.delete(this._seen.values().next().value); }
+    if (id) { if (this._seen.has(id)) return null; this._seen.add(id); if (this._seen.size > 2000) this._seen.delete(this._seen.values().next().value); }   // V2.40 cap 2000: big bursts/reconnect replay must not evict recent ids
     const jid = m.key.remoteJid || '';
     const alt = m.key.remoteJidAlt || m.key.senderPn || '';                                         // the phone jid when the chat id is a privacy "@lid"
     const c = B.normalizeMessageContent(m.message) || {};

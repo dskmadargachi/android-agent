@@ -1,0 +1,7 @@
+Android Agent v2.40 (versionCode 42, bridge 23): WhatsApp burst parity fix.
+- 11 photos / 6 PDFs: downloads run in parallel, whole burst held until 3s quiet + all downloads settled, then ONE website POST with all files -> exactly one total-count + options message. No mid-burst ack, no repeated "another file" messages.
+- Dedupe by WhatsApp message id only (same-send twin); same photo resent later = new print, accepted. meta now carries msg_ids + batch_count.
+- Password PDFs: cap 3 -> 20, locked files never dropped; whole burst held, password asked once, unlocked + held files posted together. Cancel/expiry still posts unlocked files.
+- Passport: original background by default everywhere (WhatsApp preview + in-app tool checkbox unchecked); background removal only when customer asks (order opts bg_remove / ticking the option). Inside-passport 4 = 4x6 full photo mapping; main menu 4=SVMCM, 5=certificate untouched (server-side).
+- Cash never auto-prints (unchanged: auto IPP only approved orders). Same package com.therajesh.agent + same signing: install over previous, never uninstall, session kept.
+Tests: node test/run-burst-test.js (7 checks) + node test/run-mock-test.js (21 checks) pass; javac + aapt2 link OK (versionCode 42 / 2.40). CI builds/signs the APK.

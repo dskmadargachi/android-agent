@@ -82,7 +82,9 @@ public class PollService extends Service{
           }catch(Exception e){done.remove(oid);sp.edit().putStringSet("ipp_done",done).apply();try{NodeBridge.appendBridgeLog(this,"auto-print failed #"+MainActivity.tokenOf(ord)+": "+e.getMessage());}catch(Exception x){}NotificationManager nm=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);nm.notify(4,note("Auto-print FAILED #"+MainActivity.tokenOf(ord)+" - open the app"));}
         }}
 
-      // Passport preview (WhatsApp): bg removal white + face frame, sheet, send, mark sent.
+      // Passport preview (WhatsApp): ORIGINAL background by default (owner
+      // 2026-12-25); remove to white only when the order opts say the customer
+      // asked (bg_remove). Face frame, sheet, send, mark sent.
       try{
         SharedPreferences sp2=getSharedPreferences("agent",0);
         Set<String> ppDone=new HashSet<String>(sp2.getStringSet("pp_done",new HashSet<String>()));
@@ -106,7 +108,11 @@ public class PollService extends Service{
             photo=PassportSheet.rotate(photo,rot);
             String sk=PassportSheet.normalizeSize(opt.optString("size","35x45"));
             Bitmap orig=photo;
-            try{photo=BgRemoval.remove(this,photo);NodeBridge.appendBridgeLog(this,"passport bg removed coverage="+BgRemoval.lastCoverage);}catch(Exception e){NodeBridge.appendBridgeLog(this,"passport bg removal FAILED: "+e);}
+            boolean bgRemove=opt.optBoolean("bg_remove",false)||opt.optBoolean("bgRemove",false)||opt.optBoolean("remove_background",false);
+            BgRemoval.lastBBox=null;   // never frame from a previous customer's mask
+            if(bgRemove){
+              try{photo=BgRemoval.remove(this,photo);NodeBridge.appendBridgeLog(this,"passport bg removed (customer asked) coverage="+BgRemoval.lastCoverage);}catch(Exception e){NodeBridge.appendBridgeLog(this,"passport bg removal FAILED, original kept: "+e);}
+            }else NodeBridge.appendBridgeLog(this,"passport original background kept (default)");
             float[] rect=FaceFrame.cropRect(orig,sk);
             NodeBridge.appendBridgeLog(this,"passport frame="+FaceFrame.lastInfo);
             int count=Math.max(1,ord.optInt("copies",opt.optInt("photos",8)));

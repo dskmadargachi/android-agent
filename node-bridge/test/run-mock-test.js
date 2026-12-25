@@ -64,7 +64,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   child.stderr.on('data', (d) => { out += d; });
   const exited = new Promise((r) => child.on('exit', (code) => r(code)));
 
-  await sleep(3500);   // qr, ready, 4 fake messages, outbox pump
+  await sleep(9500);   // V2.40 burst quiet window + password flow + outbox pump
   fs.writeFileSync(path.join(bridgeDir, 'control.json'), JSON.stringify({ id: Date.now(), action: 'send', to: '917777777777', text: 'daily report' }));
   await sleep(2000);
   const previewPath = path.join(bridgeDir, 'preview.jpg');
@@ -81,10 +81,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     ['status heartbeat carried QR', seen.status.some((s) => s.state === 'qr' && s.qr === 'FAKE-QR-STRING')],
     ['status heartbeat ready + number + printer=android', seen.status.some((s) => s.state === 'ready' && s.number === '918888888888' && s.printer === 'android')],
     ['text incoming forwarded with meta', seen.incoming.some((i) => i.meta.channel === 'whatsapp' && i.meta.from === '919999999999' && i.meta.text === 'hi' && i.meta.files.length === 0)],
-    ['image incoming multipart with file + pages', seen.incoming.some((i) => i.hasFilePart && i.meta.files.length === 1 && i.meta.files[0].name === 'photo.png' && i.meta.files[0].pages === 1)],
+    ['image incoming multipart with file + pages', seen.incoming.some((i) => i.hasFilePart && i.meta.files[0] && i.meta.files[0].name === 'photo.png' && i.meta.files[0].pages === 1)],
     ['menu reply sent to customer', sent.some((s) => (s.text || '').includes('menu reply'))],
     ['payment card sent as plain QR image', sent.some((s) => s.media === 'image/png' && s.filename === 'pay-qr.png' && s.bytes > 500)],
-    ['instant file ack sent', sent.some((s) => (s.text || '').includes('ফাইল পাওয়া গেছে'))],
+    ['NO mid-burst instant ack (one count+options only)', !sent.some((s) => (s.text || '').includes('ফাইল পাওয়া গেছে। অনুগ্রহ করে একটু অপেক্ষা করুন'))],
+    ['image+unlocked PDF posted together in ONE incoming', seen.incoming.some((i) => i.meta.files.length === 2 && i.meta.files[0].name === 'photo.png' && i.meta.files[1].name === 'eaadhaar.pdf' && i.meta.batch_count === 2)],
     ['voice note got fallback reply (no Gemini key)', sent.some((s) => (s.text || '').includes('ভয়েস মেসেজ পেয়েছি'))],
     ['password PDF: bot asks reply password here + e-Aadhaar hint', sent.some((s) => (s.text || '').includes('পাসওয়ার্ডটি এখানেই লিখে পাঠান') && (s.text || '').includes('SURE1990'))],
     ['wrong password rejected, retry offered', sent.some((s) => (s.text || '').includes('পাসওয়ার্ড মেলেনি'))],

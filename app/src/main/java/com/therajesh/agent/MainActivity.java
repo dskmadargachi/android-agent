@@ -1949,7 +1949,7 @@ public class MainActivity extends Activity {
     sectionLabel("STEP 1 \u00b7 PHOTO");
     LinearLayout c = card();
     c.addView(tv("Make a passport sheet", 19, INK, true));
-    add(c, tv("Choose a photo — background is removed on this phone, then the sheet is made here. No PC needed.", 14, MUTED, false), 8);
+    add(c, tv("Choose a photo — the original background is kept by default. Tick the option below only if the customer wants it removed (white). The sheet is made here, no PC needed.", 14, MUTED, false), 8);
     Button pick = outlineBtn("Choose Photo", ORANGE_DARK, BORDER);
     add(c, pick, 16);
     pick.setOnClickListener(v -> {
@@ -1963,7 +1963,7 @@ public class MainActivity extends Activity {
     c.addView(img, lp(-1, -2, 14));
     c.addView(label("STEP 2 \u00b7 OPTIONS"), lp(-1, -2, 18));
     final CheckBox bg = new CheckBox(this);
-    bg.setText("Remove background (white)"); bg.setChecked(true);
+    bg.setText("Remove background (white) — only if customer asks"); bg.setChecked(false);   // V2.40 default: original background
     bg.setTextSize(15); bg.setTextColor(INK);
     bg.setButtonTintList(ColorStateList.valueOf(ORANGE));
     c.addView(bg, lp(-1, -2, 12));
@@ -1997,7 +1997,7 @@ public class MainActivity extends Activity {
     a4.setOnCheckedChangeListener((b, chk) -> refill.run());
     refill.run();
     c.addView(label("STEP 3 \u00b7 MAKE & PRINT"), lp(-1, -2, 18));
-    Button make = btn("Remove Background & Make Sheet", ORANGE);
+    Button make = btn("Make Sheet", ORANGE);
     add(c, make, 16);
     final TextView ppStatus = tv("", 14, MUTED, true);
     add(c, ppStatus, 10);

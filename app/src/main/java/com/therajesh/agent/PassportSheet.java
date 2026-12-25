@@ -134,9 +134,9 @@ public final class PassportSheet {
                 || s.equals("30x35mm") || s.equals("1")) return "30x35";
         if (s.equals("35x45") || s.equals("35x45mm") || s.equals("2")) return "35x45";
         if (s.equals("2x2") || s.equals("2x2in") || s.equals("2x2inch") || s.equals("3")) return "2x2";
-        if (s.equals("25x35") || s.equals("25x35mm") || s.equals("4")) return "25x35";
+        if (s.equals("25x35") || s.equals("25x35mm")) return "25x35";   // V2.40: menu 4 is now 4x6 full photo, not 25x35
         if (s.equals("4x6") || s.equals("4x6full") || s.equals("4x6fullphoto")
-                || s.equals("full") || s.equals("fullphoto") || s.equals("5")) return "4x6";
+                || s.equals("full") || s.equals("fullphoto") || s.equals("4") || s.equals("5")) return "4x6";   // V2.40: inside passport 4 = 4x6 full photo (5 = old menu, compat)
         return DEFAULT_SIZE;
     }
 
