@@ -202,15 +202,53 @@ async function downloadWithRetry(msg, label) {
 // per-chat chain and the website replied with a running count + options after
 // EVERY file (5/6 shown, customer answers, the rest queue behind the chosen
 // flow and look missing), plus a no-count instant ack repeated every 8 s.
-// Now: downloads run in parallel, the whole burst is held until a 3 s quiet
+// Now: downloads run in parallel, the whole burst is held until the quiet
 // window AND every download has settled, then ONE POST carries all files, so
 // the customer gets exactly one total-count + options message. No mid-burst
-// ack at all. Dedupe is by WhatsApp message id only (same-send twin); the
-// same photo resent later is a new print and is always accepted.
+// ack at all (the Worker is the sole count sender). Dedupe is by WhatsApp
+// message id only (same-send twin / reconnect replay); the same photo resent
+// later has a new id, is a new print and is always accepted.
+// V2.41: quiet 4 s / max 120 s, aligned with Windows v2.73.
 let waSeq = 0;
-const waBursts = new Map();      // chat -> { items:[], pending:Set, firstAt, lastAt, timer, flushing }
-const seenMsgIds = new Map();    // message id -> ts (same-send twin guard, 10 min)
-const BURST_QUIET_MS = 3000, BURST_MAX_MS = 90000;
+const waBursts = new Map();      // chat -> { items:[], pending:Map(seq->promise), firstAt, lastAt, timer, chain }
+const BURST_QUIET_MS = 4000, BURST_MAX_MS = 120000;
+// V2.41 persistent all-message dedupe (text + media + audio): a reconnect /
+// restart replay of an already-handled message (menu "5", "done", photos)
+// must be dropped, so the seen set lives on disk in the app-private bridge
+// dir, not only in memory. 24 h retention (well over the 1 h floor: a phone
+// off overnight must still drop yesterday's replay), capped, atomic write
+// BEFORE the message is processed. Key mirrors Windows: remoteJid:id.
+// A message with no id cannot be deduped and is always processed.
+const SEEN_PATH = path.join(DIR, 'seen-msg-ids.json');
+const SEEN_TTL_MS = 24 * 3600 * 1000, SEEN_MAX = 3000;
+const seenMsgIds = new Map();    // "chat:id" -> ts
+try {
+  const j = JSON.parse(fs.readFileSync(SEEN_PATH, 'utf8'));
+  const now = Date.now();
+  for (const [k, v] of Object.entries(j || {})) if (now - Number(v) < SEEN_TTL_MS) seenMsgIds.set(k, Number(v));
+  if (seenMsgIds.size) log('♻️ dedupe: ' + seenMsgIds.size + ' seen message id(s) restored from disk');
+} catch {}
+function persistSeen() {
+  try {
+    const now = Date.now();
+    for (const [k, v] of seenMsgIds) if (now - v >= SEEN_TTL_MS) seenMsgIds.delete(k);
+    while (seenMsgIds.size > SEEN_MAX) seenMsgIds.delete(seenMsgIds.keys().next().value);   // oldest first
+    fs.writeFileSync(SEEN_PATH + '.tmp', JSON.stringify(Object.fromEntries(seenMsgIds)));
+    fs.renameSync(SEEN_PATH + '.tmp', SEEN_PATH);
+  } catch (e) { log('⚠️ dedupe persist failed: ' + e.message); }
+}
+// -> true = first sighting (process it), false = replay/twin (drop it)
+function claimMessage(msg) {
+  if (!msg || msg.fromMe || msg.isStatus || /@(g\.us|broadcast|newsletter)$/.test(msg.from || '')) return true;   // never processed, never recorded
+  const id = msg._key && msg._key.id ? String(msg._key.id) : '';
+  if (!id) return true;
+  const key = String((msg._key && msg._key.remoteJid) || msg.from || '') + ':' + id;
+  const now = Date.now(), prev = seenMsgIds.get(key) || 0;
+  if (prev && now - prev < SEEN_TTL_MS) { log('♻️ replayed/duplicate WhatsApp message dropped: ' + key); return false; }
+  seenMsgIds.set(key, now);
+  persistSeen();
+  return true;
+}
 function isBurstMedia(msg) {
   return !msg.fromMe && !msg.isStatus && !/@(g\.us|broadcast|newsletter)$/.test(msg.from || '')
     && msg.hasMedia && ['image', 'document'].includes(msg.type) && !WS.closed;
@@ -218,7 +256,7 @@ function isBurstMedia(msg) {
 function prefetchMedia(msg) {
   try {
     if (!isBurstMedia(msg) || msg._dlPromise) return;
-    msg._seq = ++waSeq;   // arrival order kept even though intake runs in parallel
+    if (!msg._seq) msg._seq = ++waSeq;   // arrival order kept even though intake runs in parallel
     msg._dlPromise = downloadWithRetry(msg, msg.type);
     msg._dlPromise.catch(() => {});   // handled in intakeMedia; avoid unhandled rejection while queued
   } catch {}
@@ -337,6 +375,7 @@ async function sigProcessPartInner(part,originalBuf,password){
 }
 // the files go to the website exactly like a normal WhatsApp order (PC siteIncoming)
 async function siteIncoming(meta, parts) {
+  meta.agent = 'android';   // V2.41 Worker contract: which agent forwarded this
   let lastErr = null;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try { return await siteIncomingOnce(JSON.parse(JSON.stringify(meta)), parts); }
@@ -347,7 +386,7 @@ async function siteIncoming(meta, parts) {
 async function siteIncomingOnce(meta, parts) {
   const form = new FormData();
   parts.forEach((x) => {
-    meta.files.push({ name: x.name, mime: x.mime, pages: sniff(x.buf) === 'pdf' ? pdfPageCount(x.buf) : 1 });
+    meta.files.push({ name: x.name, mime: x.mime, pages: sniff(x.buf) === 'pdf' ? pdfPageCount(x.buf) : 1, phash: x.phash || '', size: x.buf.length });
     form.append('files', new Blob([x.buf], { type: x.mime }), x.name);
   });
   form.set('meta', JSON.stringify(meta));
@@ -439,7 +478,7 @@ async function lockAnswer(key, text) {
     if (!out) break;
     const it = e.items.shift();
     const p = await sigProcessPart({ buf: out, name: it.name, mime: it.mime || 'application/pdf' }, it.buf, pw);
-    p._seq = it._seq; e.done.push(p); unlockedNow++;
+    p._seq = it._seq; p._msgId = it._msgId || ''; p._localPath = it._localPath || ''; e.done.push(p); unlockedNow++;
   }
   if (unlockedNow) { e.tries = 0; e.ts = Date.now(); texts.push('✅ *পাসওয়ার্ড সঠিক হয়েছে।*\n_Password accepted._'); }
   else {
@@ -558,6 +597,46 @@ function waIdentity(msg) {
   if (waIdCache.size > 500) waIdCache.clear();
   return promise;
 }
+// V2.41 phash (8x8 box-average aHash, same algorithm/bits as Windows
+// phashOf) in file meta, pure JS. PNG decodes via pngjs (already bundled as
+// qrcode's dependency, guarded require). LIMIT: no pure-JS JPEG/WebP decoder
+// is bundled, and WhatsApp photos are normally JPEG, so those send phash:''
+// exactly as before - never a guessed hash. (Java BitmapFactory could decode
+// JPEG but there is no synchronous Java<->Node channel to ask it per file.)
+let pngjsMod = null, pngjsTried = false;
+function phashOf(buf, mime) {
+  try {
+    if (!buf || sniff(buf) !== 'png') return '';
+    if (!pngjsTried) { pngjsTried = true; try { pngjsMod = require('pngjs'); } catch {} }
+    if (!pngjsMod) return '';
+    if (buf.length > 15 * 1024 * 1024) return '';   // never OOM the phone for a hash
+    const img = pngjsMod.PNG.sync.read(buf);
+    const W = img.width, H = img.height;
+    if (!W || !H || W * H > 25000000) return '';
+    const d = img.data, g = new Float64Array(64), n = new Float64Array(64);
+    for (let yy = 0; yy < H; yy++) { const r = Math.min(7, (yy * 8 / H) | 0); for (let xx = 0; xx < W; xx++) { const col = Math.min(7, (xx * 8 / W) | 0), i = (yy * W + xx) * 4, k = r * 8 + col; g[k] += d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11; n[k]++; } }
+    let mean = 0; for (let k = 0; k < 64; k++) { g[k] /= n[k]; mean += g[k]; } mean /= 64;
+    let bits = ''; for (let k = 0; k < 64; k++) bits += g[k] > mean ? '1' : '0';
+    return bits;
+  } catch { return ''; }
+}
+// V2.41 file privacy: WhatsApp files stay in app-private incoming-private/.
+// They are NOT moved to shared Documents/Android Agent any more (cert/SVMCM
+// session papers must not sit in shared storage, and Android has no session
+// state to tell print from cert). Printing never read that copy - PollService
+// prints the server order file. Only when the Worker flags the accepted
+// order as a print order (export_files:true / session:'print') is the local
+// copy moved to incoming-export/, which Java sweeps into Documents.
+function exportPrintFiles(parts) {
+  for (const p of parts || []) {
+    if (!p._localPath) continue;
+    try {
+      const dir = path.join(DIR, 'incoming-export'); fs.mkdirSync(dir, { recursive: true });
+      fs.renameSync(p._localPath, path.join(dir, path.basename(p._localPath)));
+      p._localPath = '';
+    } catch (e) { log('⚠️ print-file export failed: ' + e.message); }
+  }
+}
 // One POST for the whole burst (chunked only past the website's 20-file order
 // cap, so >20 still all arrive). Replies carry the single total count+options.
 async function postParts({ chat, number, name, parts, msgIds, failures, text }) {
@@ -567,11 +646,17 @@ async function postParts({ chat, number, name, parts, msgIds, failures, text }) 
   if (!parts.length) return;
   for (let i = 0; i < parts.length; i += 20) {
     const chunk = parts.slice(i, i + 20);
+    // V2.41 chunking: each POST carries ONLY its own files' msg_ids and its
+    // own batch_count. Sending the whole burst's ids/count on every chunk
+    // made the Worker claim/count chunk 2 as already-seen / miscount it.
+    let chunkIds = chunk.map((p) => p._msgId || '').filter(Boolean);
+    if (!chunkIds.length && msgIds && msgIds.length === parts.length) chunkIds = msgIds.slice(i, i + 20).filter(Boolean);
     const meta = { channel: 'whatsapp', from: number, chat, name: safeName(name), text: i === 0 ? (text || '') : '', files: [],
-      msg_id: (msgIds && msgIds[0]) || '', msg_ids: msgIds || [], batch_count: parts.length };   // website drops same message forwarded by both agents
+      msg_id: chunkIds[0] || '', msg_ids: chunkIds, batch_count: chunk.length };   // website drops same message forwarded by both agents
     let j;
     try { j = await siteIncoming(meta, chunk); }
     catch (e) { log('⚠️ whatsapp order failed: ' + e.message); try { await waClient.sendMessage(chat, '⚠️ দুঃখিত, অর্ডারটি নেওয়া যায়নি। অনুগ্রহ করে ফাইলটি আবার পাঠান।\n_Sorry, the order could not be taken. Please send the file again._'); } catch {} return; }
+    if (j && (j.export_files === true || j.session === 'print')) exportPrintFiles(chunk);
     log(`💬 ${number} [${chunk.length} file(s) in one burst] -> ${(j.replies || []).length} reply`);
     for (const l of j.logs || []) log('💳 ' + l);
     for (const p of chunk) if (p.sigNote) { try { await waClient.sendMessage(chat, p.sigNote); log('🖋️ signature result sent to customer'); } catch (e) { log('⚠️ sig note failed: ' + e.message); } }
@@ -591,14 +676,19 @@ async function processBurstFile(msg) {
   const mime = (m.mimetype || '').split(';')[0];
   const fname = m.filename || `whatsapp-${Date.now()}-${msg._seq || 0}.${{ 'image/jpeg': 'jpg', 'image/png': 'png', 'application/pdf': 'pdf', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif', 'image/avif': 'avif', 'image/bmp': 'bmp', 'image/gif': 'gif', 'image/tiff': 'tiff' }[mime] || sniff(buf) || 'bin'}`;
   if (buf.length > 25 * 1024 * 1024) return { kind: 'failed', name: fname + ' (২৫ MB-এর বেশি)' };
-  try { const inc = path.join(DIR, 'incoming'); fs.mkdirSync(inc, { recursive: true });
+  let localPath = '';
+  try { const inc = path.join(DIR, 'incoming-private'); fs.mkdirSync(inc, { recursive: true });   // V2.41 app-private only, never shared Documents (see exportPrintFiles)
     const safe = String(fname).replace(/[^A-Za-z0-9._-]/g, '_');
     const tmpF = path.join(inc, Date.now() + '_' + (msg._seq || 0) + '_' + safe + '.part');
     fs.writeFileSync(tmpF, buf); fs.renameSync(tmpF, tmpF.slice(0, -5));
-    log('💾 WhatsApp file queued for Documents/Android Agent: ' + safe);
+    localPath = tmpF.slice(0, -5);
+    log('💾 WhatsApp file kept app-private: ' + safe);
   } catch (e) { log('⚠️ save incoming failed: ' + e.message); }
   const g = await lockClassify({ buf, name: fname, mime });
   g.part._seq = msg._seq || 0;
+  g.part._msgId = (msg._key && msg._key.id) || '';
+  g.part._localPath = localPath;
+  if (/^image\//.test(mime)) g.part.phash = phashOf(buf, mime);
   return { kind: g.status === 'locked' ? 'locked' : 'ok', part: g.part };
 }
 function armBurstTimer(chat, b) {
@@ -608,42 +698,54 @@ function armBurstTimer(chat, b) {
   if (b.timer.unref) b.timer.unref();
 }
 function intakeMedia(msg) {
-  const id = (msg._key && msg._key.id) || '';
-  if (id) {   // same-send twin only; a later resend has a new id and is accepted
-    const now = Date.now();
-    if (now - (seenMsgIds.get(id) || 0) < 600000) { log('♻️ same message id dropped at intake'); return; }
-    seenMsgIds.set(id, now);
-    if (seenMsgIds.size > 2000) for (const [k, v] of seenMsgIds) if (now - v > 600000) seenMsgIds.delete(k);
-  }
+  // V2.41 dedupe already claimed persistently at message arrival
+  // (claimMessage, text+media); a later resend has a new id and is accepted.
   markOrderActivity(msg.from);
   let b = waBursts.get(msg.from);
-  if (!b) { b = { items: [], pending: new Set(), firstAt: Date.now(), lastAt: Date.now(), timer: null, flushing: null, firstMsg: msg }; waBursts.set(msg.from, b); }
+  if (!b) { b = { items: [], pending: new Map(), firstAt: Date.now(), lastAt: Date.now(), timer: null, chain: Promise.resolve(), firstMsg: msg }; waBursts.set(msg.from, b); }
+  if (!b.items.length && !b.pending.size) { b.firstAt = Date.now(); b.firstMsg = msg; }
   b.lastAt = Date.now();
+  const seq = msg._seq || 0, at = Date.now();
   const p = processBurstFile(msg)
-    .then((r) => { b.items.push({ msg, ...r }); })
-    .catch((e) => { log('⚠️ burst file failed: ' + e.message); b.items.push({ msg, kind: 'failed', name: 'ফাইল' }); })
-    .finally(() => { b.pending.delete(p); });
-  b.pending.add(p);
+    .then((r) => { b.items.push({ msg, at, ...r }); })
+    .catch((e) => { log('⚠️ burst file failed: ' + e.message); b.items.push({ msg, at, kind: 'failed', name: 'ফাইল' }); })
+    .finally(() => { b.pending.delete(seq); });
+  b.pending.set(seq, p);
   armBurstTimer(msg.from, b);
 }
-async function flushBurst(chat, force) {
+// V2.41 seq cutoff: a text/menu flush takes ONLY files sent before that
+// text (seq < cutoffSeq). Files arriving after the text stay in the burst
+// and form the next batch - they are never swept into the earlier order,
+// and the text never waits for their downloads. Flushes are chained per
+// chat so a timer flush and a text flush cannot interleave.
+function flushBurst(chat, force, cutoffSeq) {
   const b = waBursts.get(chat);
-  if (!b) return;
-  if (force) b.forced = true;   // customer already replied (menu/password): post now, still wait for downloads
-  if (b.flushing) return b.flushing;
-  b.flushing = (async () => {
-    // Wait for the quiet window (text-triggered flush skips it) and for every
-    // parallel download to settle - never split a burst mid-download.
+  if (!b) return Promise.resolve();
+  const cutoff = cutoffSeq == null ? Infinity : cutoffSeq;
+  const run = b.chain.then(async () => {
+    // Wait for the quiet window (text-triggered flush skips it) and for the
+    // parallel downloads belonging to THIS batch to settle.
     for (;;) {
-      while (b.pending.size) await Promise.allSettled([...b.pending]);
+      const pend = [...b.pending.entries()].filter(([seq]) => seq < cutoff).map(([, p]) => p);
+      if (pend.length) { await Promise.allSettled(pend); continue; }
+      if (force) break;
       const quietLeft = b.lastAt + BURST_QUIET_MS - Date.now();
       const maxLeft = b.firstAt + BURST_MAX_MS - Date.now();
-      if (b.forced || quietLeft <= 0 || maxLeft <= 0) break;
+      if (quietLeft <= 0 || maxLeft <= 0) break;
       await sleep(Math.min(quietLeft, maxLeft, 700));
     }
     if (b.timer) clearTimeout(b.timer);
-    waBursts.delete(chat);
-    const items = b.items.sort((x, y) => (x.msg._seq || 0) - (y.msg._seq || 0));
+    const items = b.items.filter((i) => (i.msg._seq || 0) < cutoff)
+      .sort((x, y) => (x.msg._seq || 0) - (y.msg._seq || 0));
+    b.items = b.items.filter((i) => (i.msg._seq || 0) >= cutoff);
+    if (b.items.length || b.pending.size) {
+      // Later files remain: they are the next batch, own quiet window.
+      const ats = b.items.map((i) => i.at || Date.now());
+      b.firstAt = ats.length ? Math.min(...ats) : Date.now();
+      b.lastAt = Math.max(b.lastAt, ats.length ? Math.max(...ats) : 0);
+      if (b.items.length) b.firstMsg = b.items[0].msg;
+      armBurstTimer(chat, b);
+    } else if (waBursts.get(chat) === b) waBursts.delete(chat);
     if (!items.length) return;
     const { contact, number } = await waIdentity(b.firstMsg);
     const name = (contact && (contact.pushname || contact.name)) || '';
@@ -676,8 +778,9 @@ async function flushBurst(chat, force) {
       return;
     }
     await postParts({ chat, number, name, parts: ok, msgIds, failures, text });
-  })();
-  try { await b.flushing; } finally { b.flushing = null; }
+  });
+  b.chain = run.catch(() => {});
+  return run;
 }
 
 // ---------------------------------------------------------------- incoming WhatsApp messages
@@ -793,7 +896,7 @@ async function outboxWatch() {
   for (;;) {
     if (waState !== 'ready' || !CFG.key) { await sleep(5000); continue; }
     try {
-      const r = await api('GET', `agent/wait?watch=outbox&ob=${obKnown}`, { timeout: 35000 });
+      const r = await api('GET', `agent/wait?watch=outbox&ob=${obKnown}&agent=android`, { timeout: 35000 });
       if (r.ok) { const j = await r.json(); outboxLive = Date.now(); obKnown = j.ob || 0; if (j.ready) pumpOutbox(); }
       else await sleep(15000);
     } catch { await sleep(5000); }
@@ -803,7 +906,7 @@ async function pumpOutbox() {
   if (outboxBusy || !CFG.key) return;
   outboxBusy = true;
   try {
-    const r = await api('GET', 'agent/wa/outbox', { timeout: 10000 });
+    const r = await api('GET', 'agent/wa/outbox?agent=android', { timeout: 10000 });
     const data = await r.json().catch(() => ({}));
     await handleRestartCommand(data);
     const done = [];
@@ -956,15 +1059,18 @@ function startWhatsApp() {
       scheduleBoot(loggedOut ? 5000 : (is428 ? Math.max(30000, reconnectDelay) : reconnectDelay), loggedOut ? 'fresh login' : 'connection lost');
       reconnectDelay = Math.min(is428 ? 300000 : 60000, Math.max(reconnectDelay * 2, is428 ? 60000 : 0)); });
     client.on('message', (msg) => {
+      if (!claimMessage(msg)) return;   // V2.41 persistent dedupe: replayed text/media/audio dropped, even after restart
+      msg._seq = ++waSeq;   // every message sequenced (Windows parity): text flush cutoff needs it
       prefetchMedia(msg);   // burst: all files download in parallel, none waits for the chain
       if (isBurstMedia(msg)) { intakeMedia(msg); return; }   // V2.40: media never queues serially behind other files
       const key = msg.from || 'unknown';
       const prev = chains.get(key) || Promise.resolve();
       const next = prev.then(async () => {
-        // Held files count before a menu/password text is acted on, so the
-        // customer's "2" can never land before their 11th photo. A password
-        // text (lockPending) goes straight to the lock, no flush first.
-        if (msg.type === 'chat' && !lockPending.has(key)) await flushBurst(key, true);
+        // Held files sent BEFORE this text count before a menu text is acted
+        // on, so the customer's "2" can never land before their 11th photo;
+        // files sent after the text stay for the next batch (seq cutoff).
+        // A password text (lockPending) goes straight to the lock, no flush.
+        if (msg.type === 'chat' && !lockPending.has(key)) await flushBurst(key, true, msg._seq);
         await onMessage(msg);
       }).catch((e) => log('⚠️  message error:', e.message));
       chains.set(key, next);

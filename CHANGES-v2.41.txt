@@ -1,0 +1,31 @@
+Android Agent v2.41 (versionCode 43, bridge 24): replay/chunk/privacy parity fix.
+- Persistent all-message dedupe (text+media+audio): seen ids on disk
+  (seen-msg-ids.json, app-private, 24h, cap 3000, atomic write before
+  processing). Reconnect/restart replay of "5"/"done"/photos dropped.
+  Same photo resent later (new id) still accepted as a new print.
+- Chunking >20: each POST carries only its own msg_ids + batch_count
+  (20 then 5), not the whole burst's on every chunk.
+- Seq cutoff on text flush: a menu text flushes only files sent before it;
+  files sent after stay for the next batch, never swept in, text never
+  waits for their downloads.
+- Burst quiet 4s / max 120s, aligned with Windows v2.73. Worker stays the
+  sole count sender (Android sends no count ack). Menu 4/5 unchanged.
+- Worker contract: incoming meta.agent='android'; outbox polls carry
+  ?agent=android (wa/outbox + wait watch).
+- phash in file meta (8x8 aHash, same bits as Windows) for PNG via bundled
+  pngjs (pure JS). LIMIT: no pure-JS JPEG/WebP decoder bundled, WhatsApp
+  photos are normally JPEG, so they send phash:'' as before.
+- File privacy: WhatsApp files stay app-private (incoming-private/, pruned
+  after 7 days), NOT moved to shared Documents/Android Agent any more -
+  cert/SVMCM papers must not sit in shared storage and Android has no
+  session state to tell print from cert. Only Worker-flagged print orders
+  (export_files:true / session:'print' in the incoming reply) are exported
+  to Documents. Printing never read the Documents copy (PollService prints
+  the server order file), so print flow is unchanged.
+- Same package com.therajesh.agent + same signing: install over previous,
+  never uninstall, session kept.
+Tests (Node 18.20.4, Android runtime): run-replay-chunk-test.js 9 checks
+(restart replay, 25-chunk, seq cutoff, PNG phash, export/private),
+run-burst-test.js 10 checks, run-mock-test.js 23 checks - all pass.
+javac + aapt2 link OK (versionCode 43 / 2.41). Assets zip repacked
+(bridge 24 first entry). CI builds/signs the APK.

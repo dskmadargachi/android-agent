@@ -76,9 +76,17 @@ public class ExternalFiles {
     if (n.endsWith(".apk")) return "application/vnd.android.package-archive";
     return "application/octet-stream";
   }
-  /** Move files Node dropped in node-bridge/incoming into Documents/Android Agent. */
+  /** V2.41: WhatsApp files stay app-private (node-bridge/incoming-private);
+   *  cert/SVMCM papers must not land in shared Documents. Only files Node
+   *  moved to incoming-export (Worker-flagged print orders) are swept into
+   *  Documents/Android Agent. Private + legacy incoming copies are pruned
+   *  after 7 days so they cannot grow forever. Printing never read the
+   *  Documents copy - PollService prints the server order file. */
   public static int sweepIncoming(Context ctx) {
-    File dir = new File(new File(ctx.getFilesDir(), "node-bridge"), "incoming");
+    File bridge = new File(ctx.getFilesDir(), "node-bridge");
+    pruneOld(new File(bridge, "incoming-private"));
+    pruneOld(new File(bridge, "incoming"));   // legacy v2.40 drop folder
+    File dir = new File(bridge, "incoming-export");
     File[] files = dir.listFiles(); if (files == null) return 0; int saved = 0;
     for (File f : files) {
       if (!f.isFile() || f.getName().endsWith(".part")) continue;
@@ -90,5 +98,10 @@ public class ExternalFiles {
       } catch (Exception e) { /* keep file, retry next sweep */ }
     }
     return saved;
+  }
+  private static void pruneOld(File dir) {
+    File[] files = dir.listFiles(); if (files == null) return;
+    long cutoff = System.currentTimeMillis() - 7L * 24 * 3600 * 1000;
+    for (File f : files) if (f.isFile() && f.lastModified() < cutoff) f.delete();
   }
 }

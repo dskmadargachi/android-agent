@@ -21,13 +21,14 @@ for (const f of ['pdf-unlock.js','sig-verify.js','pdf-verify-core.js','pdf-trust
 fs.copyFileSync(path.join(__dirname, 'stub-wa-baileys.js'), path.join(WORK, 'wa-baileys.js'));
 try { fs.symlinkSync(path.join(ROOT, 'js', 'node_modules'), path.join(WORK, 'node_modules'), 'dir'); } catch {}
 
-const seen = { status: [], incoming: [], ack: [], outboxHits: 0 };
+const seen = { status: [], incoming: [], ack: [], outboxHits: 0, urls: [] };
 const server = http.createServer((req, res) => {
   const chunks = [];
   req.on('data', (c) => chunks.push(c));
   req.on('end', () => {
     const body = Buffer.concat(chunks);
     const json = (o) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
+    seen.urls.push(req.url);
     if (req.headers['x-agent-key'] !== 'test-key') { res.writeHead(401); return res.end('{}'); }
     if (req.url === '/api/agent/wa/status') { seen.status.push(JSON.parse(body.toString())); return json({ ok: true }); }
     if (req.url === '/api/agent/wa/incoming') {
@@ -37,7 +38,7 @@ const server = http.createServer((req, res) => {
       if (meta.files.length) return json({ replies: [{ text: 'Pay here', card: { url: 'upi://pay?pa=test@upi&am=10' } }], logs: [] });
       return json({ replies: ['*নমস্কার!* menu reply'], logs: [] });
     }
-    if (req.url === '/api/agent/wa/outbox') {
+    if (req.url.startsWith('/api/agent/wa/outbox')) {
       seen.outboxHits++;
       return json({ messages: seen.outboxHits === 1
         ? [{ id: 11, to_id: '919999999999@c.us', text: '✅ *আপনার প্রিন্ট তৈরি* token' }, { id: 12, to_id: 'tg:123', text: 'telegram only' }]
@@ -64,7 +65,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   child.stderr.on('data', (d) => { out += d; });
   const exited = new Promise((r) => child.on('exit', (code) => r(code)));
 
-  await sleep(9500);   // V2.40 burst quiet window + password flow + outbox pump
+  await sleep(9500);   // V2.41 burst quiet window (4s) + password flow + outbox pump
   fs.writeFileSync(path.join(bridgeDir, 'control.json'), JSON.stringify({ id: Date.now(), action: 'send', to: '917777777777', text: 'daily report' }));
   await sleep(2000);
   const previewPath = path.join(bridgeDir, 'preview.jpg');
@@ -91,6 +92,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     ['wrong password rejected, retry offered', sent.some((s) => (s.text || '').includes('পাসওয়ার্ড মেলেনি'))],
     ['correct password unlocks + forwarded + menu', sent.some((s) => (s.text || '').includes('পাসওয়ার্ড সঠিক')) && seen.incoming.some((i) => i.meta.files.some((f) => f.name === 'eaadhaar.pdf'))],
     ['password never in incoming meta or child log', !JSON.stringify(seen.incoming).includes('SURE1990') && !out.includes('SURE1990') && !out.includes('WRONGPW1')],
+    ['incoming meta.agent=android on every POST', seen.incoming.length > 0 && seen.incoming.every((i) => i.meta.agent === 'android')],
+    ['outbox polls carry ?agent=android', seen.urls.some((u) => u === '/api/agent/wa/outbox?agent=android') && seen.urls.some((u) => u.startsWith('/api/agent/wait?') && u.includes('agent=android'))],
     ['outbox WA message sent', sent.some((s) => (s.text || '').includes('প্রিন্ট তৈরি'))],
     ['outbox ack only WA id (tg: left queued)', seen.ack.length === 1 && JSON.stringify(seen.ack[0].ids) === '[11]'],
     ['control send delivered', sent.some((s) => s.to === '917777777777@c.us' && s.text === 'daily report')],

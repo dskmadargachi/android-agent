@@ -1,5 +1,5 @@
 'use strict';
-/* V2.40 burst parity test: 11 photos -> ONE incoming with 11 files + ONE
+/* V2.41 burst parity test (quiet 4s/max 120s): 11 photos -> ONE incoming with 11 files + ONE
  * count/options reply, no mid-burst ack; 6 PDFs -> ONE incoming with 6;
  * same message-id twin dropped; same photo resent later (new id) accepted.
  * Run: node test/run-burst-test.js */
@@ -68,7 +68,7 @@ const server = http.createServer((req, res) => {
       seen.incoming.push(meta);
       return json({ replies: [`✅ *মোট ${meta.files.length}টি ফাইল পাওয়া গেছে।*\n*1.* সাদাকালো *2.* রঙিন *3.* পাসপোর্ট`], logs: [] });
     }
-    if (req.url === '/api/agent/wa/outbox') return json({ messages: [] });
+    if (req.url.startsWith('/api/agent/wa/outbox')) return json({ messages: [] });
     if (req.url.startsWith('/api/agent/wait')) return json({ ob: 0, ready: false });
     return json({ ok: true });
   });
@@ -83,7 +83,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     { env: { ...process.env, NODE_BRIDGE_DIR: bridgeDir, TMPDIR: '/tmp', TEMP: '/tmp', TMP: '/tmp' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = ''; child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { out += d; });
   const exited = new Promise((r) => child.on('exit', (c) => r(c)));
-  await sleep(14000);
+  await sleep(17500);
   fs.writeFileSync(path.join(bridgeDir, 'control.json'), JSON.stringify({ id: Date.now(), action: 'stop' }));
   const code = await Promise.race([exited, sleep(6000).then(() => 'timeout')]);
   server.close();
@@ -98,6 +98,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     ['no mid-burst ack / no repeated another-file message', !sent.some((s) => s.text.includes('অনুগ্রহ করে একটু অপেক্ষা করুন')) && sentA.length === 2],
     ['6 PDFs = ONE incoming with 6 files', B.length === 1 && B[0].files.length === 6 && B[0].files.every((f) => f.name.endsWith('.pdf'))],
     ['same photo resent later accepted as new print', A.length === 2 && A[1].files.length === 1 && A[1].msg_id === 'A99'],
+    ['jpeg phash empty (no pure-JS JPEG decoder, documented)', A[0].files.every((f) => f.phash === '' && f.size > 0)],
+    ['files kept app-private, none exported to Documents', fs.existsSync(path.join(bridgeDir, 'incoming-private')) && fs.readdirSync(path.join(bridgeDir, 'incoming-private')).length >= 11 && !fs.existsSync(path.join(bridgeDir, 'incoming-export'))],
+    ['seen ids persisted on disk', fs.existsSync(path.join(bridgeDir, 'seen-msg-ids.json'))],
     ['clean stop', code === 0],
   ];
   let fail = 0;
