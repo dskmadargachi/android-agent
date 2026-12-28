@@ -1,0 +1,20 @@
+Android Agent v2.43 (versionCode 45): spec UI redesign, logic preserved.
+- Palette: Royal Blue #2563EB, Emerald #10B981, Amber #F59E0B, Red #EF4444;
+  light Slate50/white 12dp 1dp-border cards, AMOLED dark #000/#111827.
+- Top bar Lock + Settings gear; persistent truthful status strip
+  (coordination / WA / printer ping) on all tabs; bottom nav 5 tabs
+  Queue, WhatsApp, Passport, Counter, Tools (Settings via gear).
+- Setup 3-step wizard (key paste, printer auto-scan/manual/skip, PIN);
+  PIN keypad + fingerprint (BiometricPrompt API29+).
+- Queue: coordination banner + Manual Takeover, chips
+  All/Website/WhatsApp/Pending/Paused, order cards with source/customer/
+  time/payment + Print/Pause/Reject, detail bottom sheet.
+- WhatsApp: uptime, Pairing/QR segmented, copy code, health checklist.
+- Passport: Camera/Gallery, layout chips, Cut Border switch, Save/Share.
+- Counter: Price List, Manual Cash Entry dialog, Sync, Open Website.
+- Tools 2-column grid. Settings: grouped, key Paste + Show/Hide,
+  Auto-Discover/Test Print, Reset App / Clear Session with confirm.
+- TODO (not faked): setup QR scan, Recent WA, manual cash API,
+  bottom-sheet copies/paper/colour not sent to printer, cut-border
+  preference not yet read by sheet builder.
+- Same package + signing: install over previous, never uninstall.
