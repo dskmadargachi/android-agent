@@ -1,0 +1,11 @@
+Android Agent v2.45 (versionCode 47): Rajesh Hub detailed spec refinement
+on v2.44 SYNCAGENT design. Dark #0F0F14, purple #7C3AED, emerald
+#10B981, body #A1A1AA, inactive nav #9CA3AF. Service Hub strict 2x3
+equal tiles min 124dp, 16dp margins, 12dp gaps, 16dp card padding,
+6 cards incl Settings. Typography Hello Rajesh 24sp, section 18sp,
+card 15sp lh1.3, body 13sp, pills 12sp nowrap, bottom labels 11sp.
+Recent Tasks filters All/Website/WhatsApp/Pending/Paused horizontal
+scroll nowrap, 14dp padding, 8dp gaps. Active Agent KPI Orders today/
+Waiting/Collection, Link WhatsApp + Pause Bot buttons 48dp, section
+margins 24dp. Floating pill bottom nav inset 16dp, 22dp icons, centre
+Search FAB (real search). Functions/logic preserved. Install over.
