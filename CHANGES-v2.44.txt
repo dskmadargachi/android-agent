@@ -1,0 +1,17 @@
+Android Agent v2.44 (versionCode 46): SYNCAGENT design supplied by Rajesh
+(1000543849 / 1000543848) applied same-to-same, fact corrections only.
+- Branding rajeshshop.in Agent (violet R tile, not SYNCAGENT), greeting
+  "Hello, Rajesh" (not Alex), real status/stats only (no fake 492/40%).
+- Top bar: Hub Switcher pill with real green/red dot (opens WhatsApp/
+  coordination), search (real order search), bell (opens live queue),
+  theme toggle (light/dark pref, system default).
+- Dashboard: waveform, Active Agent glass card with progress + Pause/Stop
+  menu (Pause/Resume queue, Stop WhatsApp bot, Open WhatsApp), real stats,
+  Service Hub pastel tiles Queue/WhatsApp/Passport/POS Counter/Tools/
+  Settings, Recent Tasks = live queue with chips + order cards.
+- Bottom nav: Dashboard / Services / centre Search FAB (real search, no
+  fake voice/mic) / Reports (Counter) / Account (Settings, Lock inside).
+- Violet #6D4AC8, subtle gradients, flat translucent glass (no blur,
+  low-RAM), light #F1F2F6 + dark #121218/#1E1E28.
+- All v2.43 functions/logic/handlers preserved; UI layer only.
+- Install over previous, never uninstall; config/session kept.
