@@ -1,0 +1,14 @@
+Android Agent v2.42 (versionCode 44): UI redesign only, logic unchanged.
+- Bottom nav reordered by daily use: Queue, WhatsApp, Passport, Counter,
+  Tools, Settings (was Queue, Counter, Passport, WhatsApp, Tools, Settings).
+- Flat shop orange #EA580C, gradients/glow removed, compact cards/buttons.
+- Dark + light following system theme (white light, black dark), both
+  checked in render harness; status/nav bar colours follow theme.
+- Selected bottom item: flat orange pill + orange label, content
+  descriptions added. Existing animations kept (stagger, press, pop,
+  live-dot pulse, success check), reduced-motion respected via motionOn().
+- Every screen/function/handler/endpoint preserved: setup/PIN, queue +
+  detail + print/reject, counter, passport, WhatsApp pairing/coordination,
+  tools (Wi-Fi Share, scanner, ID/PVC, P2P, Telegram), settings (printer,
+  auto-print, keys, log, update, USB, reset).
+- Same package + signing: install over previous, never uninstall.

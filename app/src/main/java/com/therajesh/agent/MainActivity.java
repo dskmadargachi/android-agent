@@ -1,11 +1,9 @@
 package com.therajesh.agent;
-// Android Agent UI — v2.31 professional redesign (owner delegated design
-// 2026-12-18 + motion graphics): warm cream canvas, ink hero + dark floating
-// nav, shop-brand orange #EA580C, grouped tools/settings, step-wise passport,
-// staggered card entrance, press scale, live-dot pulse, animated progress.
-// Vector icons only (Material Symbols Rounded, filled).
-// Owner interface is English. All behaviour (queue/detail/counter/passport/
-// WhatsApp/settings/setup/PIN/printing) is unchanged from the previous UI.
+// Android Agent UI — v2.42 redesign (Rajesh order 2026-12-28): flat shop
+// orange #EA580C, white light / black dark following system theme, compact
+// cards, bottom nav reordered by daily use (Queue, WhatsApp, Passport,
+// Counter, Tools, Settings). Vector icons only, no emoji, English owner UI.
+// UI layer only: every function, handler, endpoint and logic is unchanged.
 import android.animation.*; import android.app.*; import android.content.*; import android.content.res.ColorStateList;
 import android.graphics.*; import android.graphics.drawable.*; import android.graphics.pdf.PdfRenderer;
 import android.hardware.usb.*; import android.net.Uri; import android.os.*; import android.print.*;
@@ -13,13 +11,28 @@ import android.text.InputType; import android.webkit.*; import android.text.Text
 import org.json.*; import java.io.*; import java.util.*;
 
 public class MainActivity extends Activity {
-  // ---- palette (from the preview mockups) ----
-  static final int CREAM = 0xFFFAF6F0, INK = 0xFF201713, MUTED = 0xFF7A6F66,
-      ORANGE = 0xFFEA580C, ORANGE_DARK = 0xFFC2410C, AMBER = 0xFFF97316,
-      PEACH = 0xFFFFF1E6, CARD = 0xFFFFFFFF, BORDER = 0xFFEDE3D8,
-      GREEN = 0xFF059669, GREEN_BG = 0xFFDCF5EA, RED = 0xFFDC2626,
-      RED_BG = 0xFFFDECEA, WHITE85 = 0xFF8A7D72, WHITE25 = 0xFFFFFFFF,
-      INK_SOFT = 0xFF2E211B, NAV_MUTED = 0xFFB8A99C;
+  // ---- palette: flat orange brand, light + dark (system theme) ----
+  static final int ORANGE = 0xFFEA580C, ORANGE_DARK = 0xFFC2410C,
+      AMBER = 0xFFF97316, GREEN = 0xFF059669, RED = 0xFFDC2626;
+  static int CREAM, INK, MUTED, PEACH, CARD, BORDER, GREEN_BG, RED_BG,
+      WHITE85, WHITE25, INK_SOFT, NAV_MUTED;
+  static boolean darkTheme = false;
+  void applyTheme() {
+    int mode = getResources().getConfiguration().uiMode
+        & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+    darkTheme = mode == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    if (darkTheme) {
+      CREAM = 0xFF000000; CARD = 0xFF171412; INK = 0xFFFAFAF9;
+      MUTED = 0xFFA8A29E; WHITE85 = 0xFFA8A29E; BORDER = 0xFF292524;
+      PEACH = 0xFF2A1A10; INK_SOFT = 0xFF1C1917; NAV_MUTED = 0xFFA8A29E;
+      GREEN_BG = 0xFF052E22; RED_BG = 0xFF2A0E0E; WHITE25 = 0xFF171412;
+    } else {
+      CREAM = 0xFFFAFAF9; CARD = 0xFFFFFFFF; INK = 0xFF1C1917;
+      MUTED = 0xFF78716C; WHITE85 = 0xFF78716C; BORDER = 0xFFE7E5E4;
+      PEACH = 0xFFFFF1E6; INK_SOFT = 0xFF201713; NAV_MUTED = 0xFF78716C;
+      GREEN_BG = 0xFFDCF5EA; RED_BG = 0xFFFDECEA; WHITE25 = 0xFFFFFFFF;
+    }
+  }
 
   LinearLayout content, navBar, navWrap, list;
   ScrollView scroll;
@@ -194,8 +207,7 @@ public class MainActivity extends Activity {
   LinearLayout iconTile(int res, int bg, int fg, int tileDp, int iconDp) {
     LinearLayout t = new LinearLayout(this);
     t.setGravity(Gravity.CENTER);
-    t.setBackground(bg == PEACH ? gradDiag(0xFFFFE4D6, 0xFFFFF1E6, 14)
-        : rounded(bg, 14, 0, 0));
+    t.setBackground(rounded(bg, 14, 0, 0));
     t.addView(icon(res, fg, iconDp));
     t.setLayoutParams(new LinearLayout.LayoutParams(dp(tileDp), dp(tileDp)));
     return t;
@@ -208,19 +220,16 @@ public class MainActivity extends Activity {
     tp.leftMargin = dp(12); r.addView(t, tp);
     parent.addView(r);
   }
+  // v2.42 flat design: former gradient helpers now return flat colour
   GradientDrawable grad(int c1, int c2, int radiusDp) {
-    GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{c1, c2});
-    d.setCornerRadius(dp(radiusDp)); return d;
+    return rounded(c1 == AMBER ? ORANGE : c1, radiusDp, 0, 0);
   }
   GradientDrawable gradDiag(int c1, int c2, int radiusDp) {
-    GradientDrawable d = new GradientDrawable(
-        GradientDrawable.Orientation.TL_BR, new int[]{c1, c2});
-    d.setCornerRadius(dp(radiusDp)); return d;
+    int c = c1 == AMBER ? ORANGE : (c1 == 0xFFFFE4D6 ? PEACH : c1);
+    return rounded(c, radiusDp, 0, 0);
   }
   GradientDrawable grad3(int c1, int c2, int c3, int radiusDp) {
-    GradientDrawable d = new GradientDrawable(
-        GradientDrawable.Orientation.TL_BR, new int[]{c1, c2, c3});
-    d.setCornerRadius(dp(radiusDp)); return d;
+    return rounded(c1 == AMBER ? ORANGE : c1, radiusDp, 0, 0);
   }
   int darken(int c) {
     return Color.rgb((int) (Color.red(c) * 0.88f), (int) (Color.green(c) * 0.88f),
@@ -255,8 +264,8 @@ public class MainActivity extends Activity {
   LinearLayout card() { // white 24dp card, hairline border, soft shadow
     LinearLayout c = new LinearLayout(this);
     c.setOrientation(LinearLayout.VERTICAL);
-    c.setBackground(rounded(CARD, 20, BORDER, 1));
-    c.setElevation(dp(1)); c.setPadding(dp(18), dp(18), dp(18), dp(18));
+    c.setBackground(rounded(CARD, 18, BORDER, 1));
+    c.setElevation(0); c.setPadding(dp(16), dp(16), dp(16), dp(16));
     return c;
   }
   TextView pill(String s, int bg, int fg) {
@@ -352,10 +361,10 @@ public class MainActivity extends Activity {
   }
   EditText input(String hint, int type) {
     EditText e = new EditText(this);
-    e.setHint(hint); e.setHintTextColor(0xFF9CA3AF);
+    e.setHint(hint); e.setHintTextColor(MUTED);
     e.setTextSize(16); e.setTextColor(INK); e.setSingleLine(true);
     e.setInputType(type);
-    e.setBackground(rounded(0xFFFFFBF7, 14, BORDER, 1));
+    e.setBackground(rounded(CARD, 14, BORDER, 1));
     e.setPadding(dp(16), dp(14), dp(16), dp(14));
     return e;
   }
@@ -379,16 +388,7 @@ public class MainActivity extends Activity {
   void header(String title, String subtitle) {
     LinearLayout r = row();
     FrameLayout tile = new FrameLayout(this);
-    tile.setBackground(gradDiag(AMBER, ORANGE_DARK, 15)); tile.setElevation(dp(3));
-    if (motionOn()) { // subtle header gradient drift
-      final GradientDrawable gd = (GradientDrawable) tile.getBackground();
-      driftAnim = android.animation.ObjectAnimator.ofFloat(tile, "rotation", -1.2f, 1.2f);
-      driftAnim.setDuration(2600);
-      driftAnim.setRepeatMode(android.animation.ValueAnimator.REVERSE);
-      driftAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
-      driftAnim.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
-      driftAnim.start();
-    }
+    tile.setBackground(rounded(ORANGE, 14, 0, 0)); tile.setElevation(0);
     ImageView mark = new ImageView(this);
     mark.setImageResource(R.mipmap.ic_launcher);
     mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -435,12 +435,13 @@ public class MainActivity extends Activity {
   // ================= shell + bottom nav =================
   protected void onCreate(Bundle b) {
     super.onCreate(b);
+    applyTheme();
     if (Build.VERSION.SDK_INT >= 33)
       requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
     getWindow().setStatusBarColor(CREAM);
     getWindow().setNavigationBarColor(CREAM);
-    getWindow().getDecorView().setSystemUiVisibility(
-        View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+    getWindow().getDecorView().setSystemUiVisibility(darkTheme ? 0
+        : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
     LinearLayout shell = new LinearLayout(this);
     shell.setOrientation(LinearLayout.VERTICAL);
     shell.setBackgroundColor(CREAM);
@@ -458,8 +459,8 @@ public class MainActivity extends Activity {
     navWrap.setBackgroundColor(0x00000000);
     navBar = new LinearLayout(this);
     navBar.setOrientation(LinearLayout.HORIZONTAL);
-    navBar.setBackground(gradDiag(INK_SOFT, INK, 28)); navBar.setElevation(dp(10));
-    navBar.setPadding(dp(6), dp(8), dp(6), dp(8));
+    navBar.setBackground(rounded(CARD, 24, BORDER, 1)); navBar.setElevation(dp(6));
+    navBar.setPadding(dp(4), dp(6), dp(4), dp(6));
     navWrap.addView(navBar, new LinearLayout.LayoutParams(-1, -2));
     shell.addView(navWrap, new LinearLayout.LayoutParams(-1, -2));
     setContentView(shell);
@@ -513,11 +514,13 @@ public class MainActivity extends Activity {
   }
   void buildNav() {
     navBar.removeAllViews();
-    String[][] defs = {{"queue", "Queue"}, {"counter", "Counter"},
-        {"passport", "Passport"}, {"whatsapp", "WhatsApp"},
+    // v2.42 bottom order by daily use: orders, bot, walk-in passport,
+    // counter money, tools, settings last.
+    String[][] defs = {{"queue", "Queue"}, {"whatsapp", "WhatsApp"},
+        {"passport", "Passport"}, {"counter", "Counter"},
         {"tools", "Tools"}, {"settings", "Settings"}};
-    int[] navIcons = {R.drawable.ic_queue, R.drawable.ic_counter,
-        R.drawable.ic_passport, R.drawable.ic_chat, R.drawable.ic_tools, R.drawable.ic_settings};
+    int[] navIcons = {R.drawable.ic_queue, R.drawable.ic_chat,
+        R.drawable.ic_passport, R.drawable.ic_counter, R.drawable.ic_tools, R.drawable.ic_settings};
     int navIdx = 0;
     for (String[] d : defs) {
       final String key = d[0];
@@ -525,11 +528,12 @@ public class MainActivity extends Activity {
       LinearLayout item = new LinearLayout(this);
       item.setOrientation(LinearLayout.VERTICAL);
       item.setGravity(Gravity.CENTER);
-      item.setPadding(dp(1), dp(6), dp(1), dp(5));
+      item.setPadding(dp(1), dp(4), dp(1), dp(3));
+      item.setContentDescription(d[1]);
       item.setBackground(rounded(0x00000000, 999, 0, 0));
       item.setClickable(true); item.setFocusable(true); item.setForeground(new RippleDrawable(ColorStateList.valueOf(0x33EA580C),null,rounded(0xFFFFFFFF,999,0,0)));
       FrameLayout circle = new FrameLayout(this);
-      circle.setBackground(sel ? grad(AMBER, ORANGE_DARK, 999) : rounded(0x00000000, 999, 0, 0));
+      circle.setBackground(sel ? rounded(ORANGE, 999, 0, 0) : rounded(0x00000000, 999, 0, 0));
       if (sel) { circle.setElevation(dp(4));
         if (motionOn()) { circle.setScaleX(0.7f); circle.setScaleY(0.7f);
           circle.animate().scaleX(1.08f).scaleY(1.08f).setDuration(260)
@@ -539,11 +543,11 @@ public class MainActivity extends Activity {
       FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(dp(21), dp(21));
       ip.gravity = Gravity.CENTER;
       circle.addView(icon, ip);
-      TextView lab = tv(d[1], 10, sel ? Color.WHITE : NAV_MUTED, sel);
+      TextView lab = tv(d[1], 10, sel ? ORANGE : NAV_MUTED, sel);
       lab.setLetterSpacing(-0.02f); lab.setIncludeFontPadding(false);
       lab.setGravity(Gravity.CENTER); lab.setSingleLine(true);
       lab.setEllipsize(TextUtils.TruncateAt.END);
-      LinearLayout.LayoutParams cp2 = new LinearLayout.LayoutParams(dp(40), dp(40));
+      LinearLayout.LayoutParams cp2 = new LinearLayout.LayoutParams(dp(46), dp(34));
       cp2.gravity = Gravity.CENTER_HORIZONTAL;
       item.addView(circle, cp2);
       item.addView(lab, lp(-1, -2, 2));
@@ -856,7 +860,7 @@ public class MainActivity extends Activity {
       chip.setGravity(Gravity.CENTER);
       chip.setMinHeight(dp(40));
       chip.setPadding(dp(14), dp(7), dp(14), dp(7));
-      chip.setBackground(sel ? grad(AMBER, ORANGE_DARK, 999) : rounded(0x00000000, 999, 0, 0));
+      chip.setBackground(sel ? rounded(ORANGE, 999, 0, 0) : rounded(0x00000000, 999, 0, 0));
       chip.setClickable(true); chip.setFocusable(true);
       chip.setOnClickListener(v -> { queueFilter = key; buildChips(); render(); });
       LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1);
@@ -869,7 +873,7 @@ public class MainActivity extends Activity {
     boolean paused0 = sp().getBoolean("paused", false);
     // Hero: ink gradient, live dot, bot state, today stats, coordination
     LinearLayout hero = card();
-    hero.setBackground(gradDiag(INK_SOFT, INK, 24));
+    hero.setBackground(rounded(INK_SOFT, 20, 0, 0));
     LinearLayout hHead = row();
     hHead.addView(liveDot(paused0 ? AMBER : GREEN));
     TextView hLab = tv("  WhatsApp Bot", 13, 0xFFFFC9A8, true);
@@ -1396,7 +1400,7 @@ public class MainActivity extends Activity {
   void counter() {
     header("Counter", "Today at the shop");
     LinearLayout today = card();
-    today.setBackground(gradDiag(INK_SOFT, INK, 24));
+    today.setBackground(rounded(INK_SOFT, 20, 0, 0));
     TextView todayLab = label("TODAY"); todayLab.setTextColor(0xFFFFE4D6); today.addView(todayLab);
     LinearLayout tRow = row();
     final TextView big = tv("— orders", 30, Color.WHITE, true);
@@ -1557,7 +1561,7 @@ public class MainActivity extends Activity {
     LinearLayout cr = row();
     LinearLayout coordTile = new LinearLayout(this);
     coordTile.setGravity(Gravity.CENTER);
-    coordTile.setBackground(gradDiag(0xFFFFE4D6, 0xFFFFF1EA, 17));
+    coordTile.setBackground(rounded(PEACH, 17, 0, 0));
     coordTile.addView(icon(R.drawable.ic_sync, ORANGE, 25),
         new LinearLayout.LayoutParams(dp(25), dp(25)));
     cr.addView(coordTile, new LinearLayout.LayoutParams(dp(52), dp(52)));
@@ -2151,7 +2155,7 @@ public class MainActivity extends Activity {
     header("Tools", "Everything for the counter, in one place");
     // Featured: Wi-Fi Share (most used at counter)
     LinearLayout feat = card();
-    feat.setBackground(gradDiag(AMBER, ORANGE_DARK, 24));
+    feat.setBackground(rounded(ORANGE, 20, 0, 0));
     feat.setClickable(true); feat.setFocusable(true); pressAnim(feat);
     LinearLayout fr = row();
     LinearLayout fTile = new LinearLayout(this);
@@ -2212,7 +2216,7 @@ public class MainActivity extends Activity {
     }
     TextView strip = tv("Standby \u2014 PC is primary", 13, MUTED, true);
     strip.setGravity(Gravity.CENTER); strip.setPadding(dp(14), dp(10), dp(14), dp(10));
-    strip.setBackground(rounded(0xFFF3EADF, 999, BORDER, 1));
+    strip.setBackground(rounded(PEACH, 999, BORDER, 1));
     add(content, strip, 16);
   }
   void toolBack(String title, String sub) {
