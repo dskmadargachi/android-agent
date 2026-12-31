@@ -1,0 +1,10 @@
+Android Agent v2.46 (versionCode 48): App UI Master Prompt applied
+(Rajesh order 2026-12-31). Visual hierarchy: 32sp focal title/numbers,
+one primary CTA per screen, quieter secondary actions. 8pt spacing grid
+on margins/padding. Only 4 font sizes app-wide: 32/20/16/12.
+Layered glass cards (translucent, 1px light border, soft shadow,
+20-24dp radius) over ambient purple radial glow background, dark+light.
+One accent (purple #7C3AED) + neutrals; semantic green/red state only.
+Touch targets 44pt+, primary buttons 56dp. Professional vector icons,
+no emoji, English owner UI. Logic/handlers/endpoints unchanged.
+Install over, never uninstall.
